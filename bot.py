@@ -620,12 +620,19 @@ async def send_monthly_if_due(bot: Bot, user_id: int):
         logging.warning("Hisobot yuborilmadi %s: %s", user_id, e)
 
 
+_SEEN_MONTH: dict[int, str] = {}
+
+
 @router.message.outer_middleware()
 async def monthly_report_middleware(handler, event: Message, data: dict):
     # Webhook rejimida fon jarayon yo'q: yangi oydagi birinchi xabarda hisobot yuboriladi
     if event.from_user:
-        db.add_user(event.from_user.id, event.from_user.full_name, now_str())
-        await send_monthly_if_due(data["bot"], event.from_user.id)
+        uid = event.from_user.id
+        cur = current_month()
+        if _SEEN_MONTH.get(uid) != cur:
+            db.add_user(uid, event.from_user.full_name, now_str())
+            await send_monthly_if_due(data["bot"], uid)
+            _SEEN_MONTH[uid] = cur
     return await handler(event, data)
 
 

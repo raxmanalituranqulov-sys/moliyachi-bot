@@ -5,6 +5,7 @@ DATABASE_URL berilsa — PostgreSQL (masalan, tekin Neon), aks holda lokal SQLit
 import os
 import re
 import sqlite3
+import threading
 from collections import defaultdict
 from contextlib import contextmanager
 from decimal import Decimal
@@ -25,18 +26,53 @@ if PG:
     from psycopg.rows import dict_row
 
 
+_pg_conn = None
+_pg_lock = threading.RLock()
+
+
 @contextmanager
 def connect():
     if PG:
-        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+        global _pg_conn
+        with _pg_lock:
+            if _pg_conn is None or _pg_conn.closed:
+                _pg_conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+            try:
+                yield _pg_conn
+                _pg_conn.commit()
+            except Exception:
+                try:
+                    _pg_conn.rollback()
+                except Exception:
+                    _pg_conn = None
+                raise
     else:
         conn = sqlite3.connect(DB_PATH)
         conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _run(fn):
     try:
-        yield conn
-        conn.commit()
-    finally:
-        conn.close()
+        with connect() as c:
+            return fn(c)
+    except Exception as e:
+        if PG and isinstance(e, psycopg.OperationalError):
+            global _pg_conn
+            with _pg_lock:
+                try:
+                    if _pg_conn is not None:
+                        _pg_conn.close()
+                except Exception:
+                    pass
+                _pg_conn = None
+            with connect() as c:
+                return fn(c)
+        raise
 
 
 def _q(sql: str) -> str:
@@ -45,19 +81,15 @@ def _q(sql: str) -> str:
 
 
 def _exec(sql: str, params=()):
-    with connect() as c:
-        cur = c.execute(_q(sql), params)
-        return cur.rowcount
+    return _run(lambda c: c.execute(_q(sql), params).rowcount)
 
 
 def _one(sql: str, params=()):
-    with connect() as c:
-        return c.execute(_q(sql), params).fetchone()
+    return _run(lambda c: c.execute(_q(sql), params).fetchone())
 
 
 def _all(sql: str, params=()):
-    with connect() as c:
-        return c.execute(_q(sql), params).fetchall()
+    return _run(lambda c: c.execute(_q(sql), params).fetchall())
 
 
 def init_db():
