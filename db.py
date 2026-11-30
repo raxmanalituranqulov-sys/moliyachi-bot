@@ -5,7 +5,9 @@ DATABASE_URL berilsa — PostgreSQL (masalan, tekin Neon), aks holda lokal SQLit
 import os
 import re
 import sqlite3
+from collections import defaultdict
 from contextlib import contextmanager
+from decimal import Decimal
 
 
 def _find_db_url(raw: str) -> str:
@@ -60,7 +62,7 @@ def _all(sql: str, params=()):
 
 def init_db():
     id_col = "BIGSERIAL PRIMARY KEY" if PG else "INTEGER PRIMARY KEY AUTOINCREMENT"
-    money = "DOUBLE PRECISION" if PG else "REAL"
+    money = "NUMERIC" if PG else "REAL"
     statements = [
         """CREATE TABLE IF NOT EXISTS users (
             user_id      BIGINT PRIMARY KEY,
@@ -108,11 +110,18 @@ def set_last_report(user_id: int, month: str):
 
 # ---------- Amallar ----------
 
+def _to_dec(val) -> Decimal:
+    if isinstance(val, Decimal):
+        return val
+    return Decimal(str(val)) if val is not None else Decimal(0)
+
+
 def add_transaction(user_id, tx_type, amount, category, note, created_at) -> int:
+    val = _to_dec(amount) if PG else str(_to_dec(amount))
     row = _one(
         "INSERT INTO transactions (user_id, type, amount, category, note, created_at) "
         "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
-        (user_id, tx_type, amount, category, note, created_at),
+        (user_id, tx_type, val, category, note, created_at),
     )
     return row["id"]
 
@@ -122,50 +131,67 @@ def delete_transaction(user_id: int, tx_id: int) -> bool:
 
 
 def recent(user_id: int, limit: int = 10):
-    return _all(
+    rows = _all(
         "SELECT * FROM transactions WHERE user_id = ? "
         "ORDER BY created_at DESC, id DESC LIMIT ?",
         (user_id, limit),
     )
+    return [{**dict(r), "amount": _to_dec(r["amount"])} for r in rows]
 
 
 def balance(user_id: int):
     """Umumiy (barcha vaqt) kirim va chiqim."""
-    row = _one(
-        "SELECT "
-        " COALESCE(SUM(CASE WHEN type='kirim' THEN amount END), 0) AS kirim,"
-        " COALESCE(SUM(CASE WHEN type='chiqim' THEN amount END), 0) AS chiqim "
-        "FROM transactions WHERE user_id = ?",
-        (user_id,),
-    )
-    return float(row["kirim"]), float(row["chiqim"])
+    rows = _all("SELECT type, amount FROM transactions WHERE user_id = ?", (user_id,))
+    kirim = sum((_to_dec(r["amount"]) for r in rows if r["type"] == "kirim"), Decimal(0))
+    chiqim = sum((_to_dec(r["amount"]) for r in rows if r["type"] == "chiqim"), Decimal(0))
+    return kirim, chiqim
 
 
 def month_by_category(user_id: int, month: str):
     """month: 'YYYY-MM'. Turi va kategoriyasi bo'yicha jamlanma."""
-    return _all(
-        "SELECT type, category, SUM(amount) AS total, COUNT(*) AS cnt "
-        "FROM transactions WHERE user_id = ? AND substr(created_at, 1, 7) = ? "
-        "GROUP BY type, category ORDER BY total DESC",
+    rows = _all(
+        "SELECT type, category, amount "
+        "FROM transactions WHERE user_id = ? AND substr(created_at, 1, 7) = ?",
         (user_id, month),
     )
+    agg = {}
+    for r in rows:
+        key = (r["type"], r["category"])
+        if key not in agg:
+            agg[key] = {"type": r["type"], "category": r["category"], "total": Decimal(0), "cnt": 0}
+        agg[key]["total"] += _to_dec(r["amount"])
+        agg[key]["cnt"] += 1
+    return sorted(agg.values(), key=lambda x: x["total"], reverse=True)
 
 
 def month_transactions(user_id: int, month: str):
-    return _all(
+    rows = _all(
         "SELECT * FROM transactions WHERE user_id = ? AND substr(created_at, 1, 7) = ? "
         "ORDER BY created_at",
         (user_id, month),
     )
+    return [{**dict(r), "amount": _to_dec(r["amount"])} for r in rows]
+
+
+def all_transactions(user_id: int):
+    rows = _all(
+        "SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at, id",
+        (user_id,),
+    )
+    return [{**dict(r), "amount": _to_dec(r["amount"])} for r in rows]
 
 
 def monthly_archive(user_id: int):
     """Barcha oylar bo'yicha jamlanma: oy, kirim, chiqim."""
-    return _all(
-        "SELECT substr(created_at, 1, 7) AS month,"
-        " COALESCE(SUM(CASE WHEN type='kirim' THEN amount END), 0) AS kirim,"
-        " COALESCE(SUM(CASE WHEN type='chiqim' THEN amount END), 0) AS chiqim "
-        "FROM transactions WHERE user_id = ? "
-        "GROUP BY substr(created_at, 1, 7) ORDER BY month DESC",
+    rows = _all(
+        "SELECT substr(created_at, 1, 7) AS month, type, amount "
+        "FROM transactions WHERE user_id = ?",
         (user_id,),
     )
+    agg = defaultdict(lambda: {"kirim": Decimal(0), "chiqim": Decimal(0)})
+    for r in rows:
+        agg[r["month"]][r["type"]] += _to_dec(r["amount"])
+    return [
+        {"month": m, "kirim": v["kirim"], "chiqim": v["chiqim"]}
+        for m, v in sorted(agg.items(), reverse=True)
+    ]

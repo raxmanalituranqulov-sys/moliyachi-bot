@@ -1,6 +1,5 @@
 """Moliyachi Telegram bot: kirim-chiqim nazorati va oylik hisobotlar."""
 import asyncio
-import csv
 import hashlib
 import html
 import io
@@ -8,10 +7,13 @@ import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, localcontext
 from zoneinfo import ZoneInfo
 
 import aiohttp
 from aiohttp import web
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiogram.client.default import DefaultBotProperties
@@ -46,8 +48,8 @@ except Exception:  # tzdata o'rnatilmagan bo'lsa — Toshkent vaqti (UTC+5)
 
 KIRIM_CATS = ["Maosh", "Biznes", "Sovg'a", "Qarz qaytdi", "Boshqa"]
 CHIQIM_CATS = [
-    "Oziq-ovqat", "Transport", "Uy-joy", "Kommunal", "Aloqa", "Kiyim",
-    "Sog'liq", "Ta'lim", "Ko'ngilochar", "Qarz berildi", "Boshqa",
+    "Oziq-ovqat", "Transport", "Kommunal", "Aloqa", "Ta'lim",
+    "Loyiha chizganlik uchun", "O'lchovga chiqqani uchun", "Qarz berildi", "Boshqa",
 ]
 OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
          "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
@@ -58,17 +60,19 @@ BTN_BALANS = "💰 Balans"
 BTN_HISOBOT = "📅 Oylik hisobot"
 BTN_OXIRGI = "📜 Oxirgi amallar"
 BTN_ARXIV = "🗂 Oylar arxivi"
+BTN_EXCEL = "📥 Excel yuklash"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
         [KeyboardButton(text=BTN_KIRIM), KeyboardButton(text=BTN_CHIQIM)],
         [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
         [KeyboardButton(text=BTN_OXIRGI), KeyboardButton(text=BTN_ARXIV)],
+        [KeyboardButton(text=BTN_EXCEL)],
     ],
     resize_keyboard=True,
 )
 
-MENU_BUTTONS = {BTN_KIRIM, BTN_CHIQIM, BTN_BALANS, BTN_HISOBOT, BTN_OXIRGI, BTN_ARXIV}
+MENU_BUTTONS = {BTN_KIRIM, BTN_CHIQIM, BTN_BALANS, BTN_HISOBOT, BTN_OXIRGI, BTN_ARXIV, BTN_EXCEL}
 
 router = Router()
 
@@ -100,26 +104,45 @@ def month_title(month: str) -> str:
     return f"{OYLAR[int(m) - 1]} {y}"
 
 
-def money(v: float) -> str:
+def money(v) -> str:
     s = f"{v:,.0f}".replace(",", " ")
     return f"{s} so'm"
 
 
+_AMOUNT_SUFFIXES = (
+    ("trillion", Decimal("1000000000000")),
+    ("trln", Decimal("1000000000000")),
+    ("milliard", Decimal("1000000000")),
+    ("mlrd", Decimal("1000000000")),
+    ("million", Decimal("1000000")),
+    ("mln", Decimal("1000000")),
+    ("ming", Decimal("1000")),
+    ("k", Decimal("1000")),
+)
+
+
 def parse_amount(text: str):
-    """'50000', '50 000', '50k', '1.5mln' kabi yozuvlarni tushunadi."""
-    t = text.lower().replace(" ", "").replace(",", "")
-    for suffix in ("so'm", "som", "сум"):
+    """'50000', '50 000', '50k', '50 ming', '1.5mln', '2mlrd', '1trln' kabi yozuvlarni tushunadi."""
+    t = re.sub(r"\s+", "", (text or "").lower())
+    t = t.replace("’", "'").replace("‘", "'").replace("`", "'").replace(",", "")
+    for suffix in ("so'm", "som", "sum", "сум"):
         t = t.removesuffix(suffix)
-    mult = 1
-    if t.endswith("mln"):
-        mult, t = 1_000_000, t[:-3]
-    elif t.endswith("k"):
-        mult, t = 1_000, t[:-1]
+    t = t.rstrip(".")
+    mult = Decimal(1)
+    for suf, factor in _AMOUNT_SUFFIXES:
+        if t.endswith(suf):
+            mult, t = factor, t[:-len(suf)]
+            break
+    t = t.rstrip(".")
     try:
-        value = float(t) * mult
-    except ValueError:
+        with localcontext() as ctx:
+            ctx.prec = max(100, len(t) + 20)
+            value = Decimal(t) * mult
+    except (InvalidOperation, ValueError):
         return None
-    return value if value > 0 else None
+    if not value.is_finite() or value <= 0:
+        return None
+    return value
 
 
 def cats_for(tx_type: str):
@@ -185,7 +208,8 @@ def report_kb(month: str) -> InlineKeyboardMarkup:
         nav.append(InlineKeyboardButton(text="Keyingi ▶️", callback_data=f"rep:{shift_month(month, 1)}"))
     return InlineKeyboardMarkup(inline_keyboard=[
         nav,
-        [InlineKeyboardButton(text="📥 Excel (CSV) yuklab olish", callback_data=f"csv:{month}")],
+        [InlineKeyboardButton(text="📥 Shu oyni Excel yuklab olish", callback_data=f"xlsx:{month}")],
+        [InlineKeyboardButton(text="📥 Barcha ma'lumotlarni Excel yuklab olish", callback_data="xlsx:all")],
     ])
 
 
@@ -232,6 +256,7 @@ async def cmd_help(msg: Message):
         "/hisobot — joriy oy hisoboti\n"
         "/hisobot 2026-10 — tanlangan oy hisoboti\n"
         "/arxiv — barcha oylar jamlanmasi\n"
+        "/excel — barcha ma'lumotlarni Excel (.xlsx) yuklab olish\n"
         "/ochir 15 — #15 raqamli amalni o'chirish\n"
         "/bekor — joriy kiritishni bekor qilish\n\n"
         "<b>Tez kiritish:</b> <code>+summa kategoriya izoh</code> yoki "
@@ -353,24 +378,105 @@ async def nav_report(cb: CallbackQuery):
     await cb.answer()
 
 
-@router.callback_query(F.data.startswith("csv:"))
-async def export_csv(cb: CallbackQuery):
-    month = cb.data.split(":")[1]
-    rows = db.month_transactions(cb.from_user.id, month)
+def _excel_num(v):
+    return int(v) if v == int(v) else float(v)
+
+
+def _auto_width(ws):
+    for col in ws.columns:
+        width = max((len(str(c.value or "")) for c in col), default=8)
+        ws.column_dimensions[col[0].column_letter].width = min(max(width + 3, 10), 45)
+
+
+def _write_tx_sheet(ws, tx_rows, total_label: str, hdr_font: Font, hdr_fill: PatternFill):
+    ws.append(["ID", "Sana", "Kategoriya", "Summa", "Izoh"])
+    for cell in ws[1]:
+        cell.font = hdr_font
+        cell.fill = hdr_fill
+
+    total = Decimal(0)
+    for r in tx_rows:
+        amt = r["amount"]
+        total += amt
+        ws.append([r["id"], r["created_at"], r["category"], _excel_num(amt), r["note"] or ""])
+        ws.cell(row=ws.max_row, column=4).number_format = "#,##0"
+
+    ws.append([])
+    ws.append(["", "", total_label, _excel_num(total), ""])
+    ws.cell(row=ws.max_row, column=3).font = hdr_font
+    c = ws.cell(row=ws.max_row, column=4)
+    c.font = hdr_font
+    c.number_format = "#,##0"
+    _auto_width(ws)
+
+
+def build_excel(rows, archive_rows=None) -> bytes:
+    wb = Workbook()
+    hdr_font = Font(bold=True)
+    hdr_fill = PatternFill("solid", fgColor="E8EEF5")
+
+    ws_kirim = wb.active
+    ws_kirim.title = "Kirim"
+    _write_tx_sheet(ws_kirim, [r for r in rows if r["type"] == "kirim"], "Jami kirim", hdr_font, hdr_fill)
+
+    ws_chiqim = wb.create_sheet("Chiqim")
+    _write_tx_sheet(ws_chiqim, [r for r in rows if r["type"] == "chiqim"], "Jami chiqim", hdr_font, hdr_fill)
+
+    if archive_rows is not None:
+        ws_arch = wb.create_sheet("Oylik jamlanma")
+        ws_arch.append(["Oy", "Kirim", "Chiqim", "Sof qoldiq"])
+        for cell in ws_arch[1]:
+            cell.font = hdr_font
+            cell.fill = hdr_fill
+        for ar in archive_rows:
+            sof = ar["kirim"] - ar["chiqim"]
+            ws_arch.append([month_title(ar["month"]), _excel_num(ar["kirim"]), _excel_num(ar["chiqim"]), _excel_num(sof)])
+            for col_idx in (2, 3, 4):
+                ws_arch.cell(row=ws_arch.max_row, column=col_idx).number_format = "#,##0"
+        _auto_width(ws_arch)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@router.message(F.text == BTN_EXCEL)
+@router.message(Command("excel"))
+async def export_all_excel(msg: Message):
+    rows = db.all_transactions(msg.from_user.id)
     if not rows:
-        await cb.answer("Bu oyda ma'lumot yo'q", show_alert=True)
+        await msg.answer("Hali hech qanday amal kiritilmagan.")
         return
-    buf = io.StringIO()
-    w = csv.writer(buf, delimiter=";")
-    w.writerow(["ID", "Sana", "Turi", "Kategoriya", "Summa", "Izoh"])
-    for r in rows:
-        w.writerow([r["id"], r["created_at"], r["type"], r["category"],
-                    f"{r['amount']:.0f}", r["note"] or ""])
-    data = ("﻿" + buf.getvalue()).encode("utf-8")  # BOM — Excel to'g'ri ochishi uchun
-    await cb.message.answer_document(
-        BufferedInputFile(data, filename=f"hisobot_{month}.csv"),
-        caption=f"📥 {month_title(month)} — barcha amallar",
+    archive = db.monthly_archive(msg.from_user.id)
+    data = build_excel(rows, archive_rows=archive)
+    fname = f"moliyachi_barcha_{datetime.now(TZ).strftime('%Y-%m-%d')}.xlsx"
+    await msg.answer_document(
+        BufferedInputFile(data, filename=fname),
+        caption=f"📥 Barcha ma'lumotlar ({len(rows)} ta amal)",
     )
+
+
+@router.callback_query(F.data.startswith(("xlsx:", "csv:")))
+async def export_excel_cb(cb: CallbackQuery):
+    target = cb.data.split(":", 1)[1]
+    if target == "all":
+        rows = db.all_transactions(cb.from_user.id)
+        if not rows:
+            await cb.answer("Hali ma'lumot yo'q", show_alert=True)
+            return
+        archive = db.monthly_archive(cb.from_user.id)
+        data = build_excel(rows, archive_rows=archive)
+        fname = f"moliyachi_barcha_{datetime.now(TZ).strftime('%Y-%m-%d')}.xlsx"
+        caption = f"📥 Barcha ma'lumotlar ({len(rows)} ta amal)"
+    else:
+        rows = db.month_transactions(cb.from_user.id, target)
+        if not rows:
+            await cb.answer("Bu oyda ma'lumot yo'q", show_alert=True)
+            return
+        data = build_excel(rows)
+        fname = f"hisobot_{target}.xlsx"
+        caption = f"📥 {month_title(target)} — barcha amallar ({len(rows)} ta)"
+    await cb.message.answer_document(BufferedInputFile(data, filename=fname), caption=caption)
     await cb.answer()
 
 
@@ -429,23 +535,34 @@ async def show_archive(msg: Message):
             f"{'✅' if sof >= 0 else '⚠️'} {money(sof)}"
         )
     lines.append("\nBatafsil ko'rish: <code>/hisobot YYYY-MM</code>")
-    await msg.answer("\n".join(lines))
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="📥 Barcha ma'lumotlarni Excel yuklab olish", callback_data="xlsx:all")
+    ]])
+    await msg.answer("\n".join(lines), reply_markup=kb)
 
 
 # ---------- Tez kiritish: "+50000 maosh" / "-20000 ovqat" ----------
 
-QUICK_RE = re.compile(r"^([+-])\s*([\d\s.,]+(?:k|mln)?)\s*(.*)$", re.IGNORECASE)
+QUICK_RE = re.compile(
+    r"^([+-])?\s*(\d[\d\s.,]*(?:k|ming|mln|million|mlrd|milliard|trln|trillion)?)\s*(.*)$",
+    re.IGNORECASE,
+)
+
+
+def _norm_cat(s: str) -> str:
+    return s.lower().replace("'", "").replace("’", "").replace("`", "")
 
 
 def match_category(tx_type: str, text: str):
     """Izohning birinchi so'zi kategoriyaga mos kelsa — o'sha kategoriya."""
     if not text:
         return "Boshqa", None
-    first = text.split()[0].lower()
+    first = _norm_cat(text.split()[0])
     if len(first) < 3:
         return "Boshqa", text
     for cat in cats_for(tx_type):
-        if cat.lower().startswith(first) or first.startswith(cat.lower().split("-")[0]):
+        c_norm = _norm_cat(cat)
+        if c_norm.startswith(first) or first.startswith(c_norm.split("-")[0]):
             rest = text[len(text.split()[0]):].strip()
             return cat, rest or None
     return "Boshqa", text
@@ -457,10 +574,18 @@ async def quick_add(msg: Message, state: FSMContext):
     m = QUICK_RE.match(msg.text.strip())
     amount = parse_amount(m.group(2))
     if amount is None:
-        await msg.answer("⚠️ Summani tushunmadim. Masalan: <code>-25000 transport</code>")
+        await msg.answer("⚠️ Summani tushunmadim. Masalan: <code>20 ming abetga</code> yoki <code>-25000 transport</code>")
         return
-    tx_type = "kirim" if m.group(1) == "+" else "chiqim"
-    category, note = match_category(tx_type, m.group(3).strip())
+    rest = re.sub(r"^(?:so['’‘`]?m|som|sum|сум)\b\s*", "", m.group(3).strip(), flags=re.IGNORECASE)
+    sign = m.group(1)
+    if sign == "+":
+        tx_type = "kirim"
+    elif sign == "-":
+        tx_type = "chiqim"
+    else:
+        kirim_cat, _ = match_category("kirim", rest)
+        tx_type = "kirim" if kirim_cat != "Boshqa" else "chiqim"
+    category, note = match_category(tx_type, rest)
     await msg.answer(save_tx(msg.from_user.id, tx_type, amount, category, note[:200] if note else None),
                      reply_markup=MENU)
 
