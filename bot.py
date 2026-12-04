@@ -205,7 +205,7 @@ def category_kb(tx_type: str) -> InlineKeyboardMarkup:
                 row = []
     if row:
         rows.append(row)
-    rows.append([InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel")])
+    rows.append([InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:menu")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -214,13 +214,18 @@ def list_kb(cats, prefix: str) -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text=name, callback_data=f"{prefix}:{i}")]
         for i, name in enumerate(cats)
     ]
-    rows.append([InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel")])
+    rows.append([InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:menu")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-SKIP_KB = InlineKeyboardMarkup(inline_keyboard=[[
-    InlineKeyboardButton(text="⏭ Izohsiz saqlash", callback_data="skipnote")
+AMOUNT_KB = InlineKeyboardMarkup(inline_keyboard=[[
+    InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:cats"),
 ]])
+
+SKIP_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [InlineKeyboardButton(text="⏭ Izohsiz saqlash", callback_data="skipnote")],
+    [InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:amount")],
+])
 
 
 def build_report(user_id: int, month: str) -> str:
@@ -265,6 +270,7 @@ def report_kb(month: str) -> InlineKeyboardMarkup:
         nav,
         [InlineKeyboardButton(text="📥 Shu oyni Excel yuklab olish", callback_data=f"xlsx:{month}")],
         [InlineKeyboardButton(text="📥 Barcha ma'lumotlarni Excel yuklab olish", callback_data="xlsx:all")],
+        [InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:menu")],
     ])
 
 
@@ -312,6 +318,7 @@ async def cmd_help(msg: Message):
         "/hisobot 2026-10 — tanlangan oy hisoboti\n"
         "/arxiv — barcha oylar jamlanmasi\n"
         "/excel — barcha ma'lumotlarni Excel (.xlsx) yuklab olish\n"
+        "/ortga — bosh menyuga qaytish\n"
         "/ochir 15 — #15 raqamli amalni o'chirish\n"
         "/bekor — joriy kiritishni bekor qilish\n\n"
         "<b>Tez kiritish:</b> <code>+summa kategoriya izoh</code> yoki "
@@ -321,9 +328,11 @@ async def cmd_help(msg: Message):
 
 
 @router.message(Command("bekor"))
+@router.message(Command("ortga"))
+@router.message(F.text.casefold() == "ortga")
 async def cmd_cancel(msg: Message, state: FSMContext):
     await state.clear()
-    await msg.answer("Bekor qilindi.", reply_markup=MENU)
+    await msg.answer("🏠 Bosh menyu.", reply_markup=MENU)
 
 
 @router.callback_query(F.data == "cancel")
@@ -333,32 +342,63 @@ async def cb_cancel(cb: CallbackQuery, state: FSMContext):
     await cb.answer()
 
 
+def _cats_screen(group: str) -> tuple[str, InlineKeyboardMarkup]:
+    if group == "olch":
+        return "📏 <b>O'lchovchilar</b> — kerakli o'lchovchini tanlang:", list_kb(OLCHOVCHILAR_CATS, "olch")
+    if group == "chiz":
+        return "✏️ <b>Chizuvchilar</b> — kerakli chizuvchini tanlang:", list_kb(CHIZUVCHILAR_CATS, "chiz")
+    if group == "tushum":
+        return "💵 Tushum — bo'limni tanlang:", category_kb("kirim")
+    return "🔴 Chiqim — bo'limni tanlang:", category_kb("chiqim")
+
+
+@router.callback_query(F.data.startswith("back:"))
+async def cb_back(cb: CallbackQuery, state: FSMContext):
+    dest = cb.data.split(":", 1)[1]
+    if dest == "menu":
+        await state.clear()
+        await cb.message.edit_text("🏠 Bosh menyuga qaytildi.")
+    elif dest == "asosiy":
+        await state.clear()
+        await cb.message.edit_text("📋 <b>Asosiy bo'limi</b>\n\nKerakli bandni tanlang:", reply_markup=ASOSIY_KB)
+    elif dest == "cats":
+        data = await state.get_data()
+        group = data.get("group") or ("tushum" if data.get("tx_type") == "kirim" else "chiqim")
+        await state.set_state(AddTx.category)
+        title, kb = _cats_screen(group)
+        await cb.message.edit_text(title, reply_markup=kb)
+    elif dest == "amount":
+        data = await state.get_data()
+        category = data.get("category", "")
+        await state.set_state(AddTx.amount)
+        await cb.message.edit_text(
+            f"Bo'lim: <b>{html.escape(category)}</b>\n\n"
+            "Summani kiriting (masalan: <code>150000</code>, <code>150k</code>, <code>1.2mln</code>):",
+            reply_markup=AMOUNT_KB,
+        )
+    await cb.answer()
+
+
 # ---------- Bosqichma-bosqich kiritish ----------
 
 @router.message(F.text.in_({BTN_KIRIM, BTN_TUSHUM, BTN_CHIQIM}))
 async def start_add(msg: Message, state: FSMContext):
     tx_type = "kirim" if msg.text in {BTN_KIRIM, BTN_TUSHUM} else "chiqim"
+    group = "tushum" if tx_type == "kirim" else "chiqim"
     await state.clear()
-    await state.update_data(tx_type=tx_type)
+    await state.update_data(tx_type=tx_type, group=group)
     await state.set_state(AddTx.category)
-    label = "💵 Tushum" if tx_type == "kirim" else "🔴 Chiqim"
-    await msg.answer(
-        f"{label} — bo'limni tanlang:",
-        reply_markup=category_kb(tx_type),
-    )
+    title, kb = _cats_screen(group)
+    await msg.answer(title, reply_markup=kb)
 
 
 @router.message(F.text.in_({BTN_OLCHOVCHILAR, BTN_CHIZUVCHILAR}))
 async def start_worker_chiqim(msg: Message, state: FSMContext):
+    group = "olch" if msg.text == BTN_OLCHOVCHILAR else "chiz"
     await state.clear()
-    await state.update_data(tx_type="chiqim")
+    await state.update_data(tx_type="chiqim", group=group)
     await state.set_state(AddTx.category)
-    if msg.text == BTN_OLCHOVCHILAR:
-        title = "📏 <b>O'lchovchilar</b> — kerakli o'lchovchini tanlang:"
-        kb = list_kb(OLCHOVCHILAR_CATS, "olch")
-    else:
-        title = "✏️ <b>Chizuvchilar</b> — kerakli chizuvchini tanlang:"
-        kb = list_kb(CHIZUVCHILAR_CATS, "chiz")
+    title, kb = _cats_screen(group)
     await msg.answer(title, reply_markup=kb)
 
 
@@ -376,8 +416,9 @@ async def pick_category(cb: CallbackQuery, state: FSMContext):
     await state.update_data(category=category)
     await state.set_state(AddTx.amount)
     await cb.message.edit_text(
-        f"Kategoriya: <b>{html.escape(category)}</b>\n\n"
-        "Summani kiriting (masalan: <code>150000</code>, <code>150k</code>, <code>1.2mln</code>):"
+        f"Bo'lim: <b>{html.escape(category)}</b>\n\n"
+        "Summani kiriting (masalan: <code>150000</code>, <code>150k</code>, <code>1.2mln</code>):",
+        reply_markup=AMOUNT_KB,
     )
     await cb.answer()
 
@@ -389,7 +430,7 @@ ASOSIY_KB = InlineKeyboardMarkup(inline_keyboard=[
     ],
     [
         InlineKeyboardButton(text="📜 Saqlanganlar", callback_data="asosiy:list"),
-        InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel"),
+        InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:menu"),
     ],
 ])
 
@@ -398,12 +439,12 @@ def sana_kb() -> InlineKeyboardMarkup:
     today = datetime.now(TZ).strftime("%Y-%m-%d")
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=f"📆 Bugun ({today})", callback_data="asosiy:today")],
-        [InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel")],
+        [InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:asosiy")],
     ])
 
 
 ISH_KB = InlineKeyboardMarkup(inline_keyboard=[[
-    InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel"),
+    InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:asosiy"),
 ]])
 
 
@@ -439,11 +480,14 @@ async def asosiy_pick_ish(cb: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data == "asosiy:list")
 async def asosiy_list(cb: CallbackQuery, state: FSMContext):
     await state.clear()
+    back_kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:asosiy")
+    ]])
     rows = db.recent_asosiy(cb.from_user.id, 10)
     if not rows:
         await cb.message.edit_text(
             "📋 <b>Asosiy bo'limi</b>\n\nHali hech narsa saqlanmagan.",
-            reply_markup=ASOSIY_KB,
+            reply_markup=back_kb,
         )
         await cb.answer()
         return
@@ -451,7 +495,7 @@ async def asosiy_list(cb: CallbackQuery, state: FSMContext):
     for r in rows:
         label = "📅 Sana" if r["kind"] == "sana" else "📝 Ish nomi / izoh"
         lines.append(f"• <b>#{r['id']}</b> {label}: {html.escape(r['value'])}")
-    await cb.message.edit_text("\n".join(lines), reply_markup=ASOSIY_KB)
+    await cb.message.edit_text("\n".join(lines), reply_markup=back_kb)
     await cb.answer()
 
 
@@ -509,7 +553,7 @@ async def asosiy_enter_ish(msg: Message, state: FSMContext):
 async def enter_amount(msg: Message, state: FSMContext):
     amount = parse_amount(msg.text or "")
     if amount is None:
-        await msg.answer("⚠️ Summani to'g'ri kiriting. Masalan: <code>150000</code>")
+        await msg.answer("⚠️ Summani to'g'ri kiriting. Masalan: <code>150000</code>", reply_markup=AMOUNT_KB)
         return
     await state.update_data(amount=amount)
     await state.set_state(AddTx.note)
@@ -585,13 +629,13 @@ def hisob_kb() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="📅 Hafta oxiri (Shanba)", callback_data="hisob:shanba:0"),
             InlineKeyboardButton(text="🗓 Oy tekshiruv", callback_data=f"hisob:oy:{cur}"),
         ],
-        [InlineKeyboardButton(text="❌ Yopish", callback_data="cancel")],
+        [InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:menu")],
     ])
 
 
 def _hisob_back_kb(extra_row=None) -> InlineKeyboardMarkup:
     rows = [extra_row] if extra_row else []
-    rows.append([InlineKeyboardButton(text="🔙 Hisob menyusi", callback_data="hisob:menu")])
+    rows.append([InlineKeyboardButton(text="⬅️ Ortga", callback_data="hisob:menu")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -748,7 +792,10 @@ async def show_balance(msg: Message):
         f"Jami kirim: {money(kirim)}\n"
         f"Jami chiqim: {money(chiqim)}\n\n"
         f"<b>{month_title(month)}:</b>\n"
-        f"🟢 {money(mk)}   🔴 {money(mc)}"
+        f"🟢 {money(mk)}   🔴 {money(mc)}",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:menu")
+        ]]),
     )
 
 
@@ -957,9 +1004,10 @@ async def show_archive(msg: Message):
             f"{'✅' if sof >= 0 else '⚠️'} {money(sof)}"
         )
     lines.append("\nBatafsil ko'rish: <code>/hisobot YYYY-MM</code>")
-    kb = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="📥 Barcha ma'lumotlarni Excel yuklab olish", callback_data="xlsx:all")
-    ]])
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📥 Barcha ma'lumotlarni Excel yuklab olish", callback_data="xlsx:all")],
+        [InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:menu")],
+    ])
     await msg.answer("\n".join(lines), reply_markup=kb)
 
 
