@@ -47,12 +47,22 @@ except Exception:  # tzdata o'rnatilmagan bo'lsa — Toshkent vaqti (UTC+5)
     TZ = timezone(timedelta(hours=5))
 
 KIRIM_CATS = ["Yangi ish tushumi", "Eski ish tushumi", "Topasyomka tushumi"]
-CHIQIM_CATS = []
+CHIQIM_CATS = [
+    "Taksi",
+    "Abet",
+    "Nurbek aka",
+    "Arizalar",
+    "Direktor oylik",
+    "Kadastr harajatlari",
+    "Reklama harajatlari",
+    "Oylik ish haqi avans",
+    "Oylik ish haqi qolgan qismi",
+]
 OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
          "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
 
 BTN_KIRIM = "➕ Kirim"
-BTN_CHIQIM = "➖ Chiqim"
+BTN_CHIQIM = "🔴 Chiqim"
 BTN_ASOSIY = "📋 Asosiy"
 BTN_TUSHUM = "💵 Tushum"
 BTN_BALANS = "💰 Balans"
@@ -63,14 +73,15 @@ BTN_EXCEL = "📥 Excel yuklash"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
-        [KeyboardButton(text=BTN_ASOSIY), KeyboardButton(text=BTN_TUSHUM)],
+        [KeyboardButton(text=BTN_ASOSIY)],
+        [KeyboardButton(text=BTN_TUSHUM), KeyboardButton(text=BTN_CHIQIM)],
         [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
         [KeyboardButton(text=BTN_ARXIV), KeyboardButton(text=BTN_EXCEL)],
     ],
     resize_keyboard=True,
 )
 
-MENU_BUTTONS = {BTN_ASOSIY, BTN_TUSHUM, BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL}
+MENU_BUTTONS = {BTN_ASOSIY, BTN_TUSHUM, BTN_CHIQIM, BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL}
 
 router = Router()
 
@@ -154,13 +165,19 @@ def cats_for(tx_type: str):
 
 def category_kb(tx_type: str) -> InlineKeyboardMarkup:
     cats = cats_for(tx_type)
-    per_row = 1 if len(cats) <= 4 or any(len(c) > 14 for c in cats) else 2
     rows, row = [], []
     for i, name in enumerate(cats):
-        row.append(InlineKeyboardButton(text=name, callback_data=f"cat:{i}"))
-        if len(row) == per_row:
-            rows.append(row)
-            row = []
+        btn = InlineKeyboardButton(text=name, callback_data=f"cat:{i}")
+        if len(name) > 14 or len(cats) <= 4:
+            if row:
+                rows.append(row)
+                row = []
+            rows.append([btn])
+        else:
+            row.append(btn)
+            if len(row) == 2:
+                rows.append(row)
+                row = []
     if row:
         rows.append(row)
     rows.append([InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel")])
@@ -699,6 +716,9 @@ def match_category(tx_type: str, text: str):
         if c_norm.startswith(first) or first.startswith(c_norm.split("-")[0]):
             rest = text[len(text.split()[0]):].strip()
             return cat, rest or None
+    if tx_type == "chiqim" and first.startswith("avans") and "Oylik ish haqi avans" in CHIQIM_CATS:
+        rest = text[len(text.split()[0]):].strip()
+        return "Oylik ish haqi avans", rest or None
     return "Boshqa", text
 
 
