@@ -58,12 +58,18 @@ CHIQIM_CATS = [
     "Oylik ish haqi avans",
     "Oylik ish haqi qolgan qismi",
 ]
+OLCHOVCHILAR_CATS = [
+    "O'lchovchi 1 Nodir aka",
+    "O'lchovchi 2 Azamat aka",
+    "O'lchovchi 3 Akrom aka",
+]
 OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
          "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
 
 BTN_KIRIM = "➕ Kirim"
 BTN_CHIQIM = "🔴 Chiqim"
 BTN_ASOSIY = "📋 Asosiy"
+BTN_OLCHOVCHILAR = "📏 O'lchovchilar"
 BTN_TUSHUM = "💵 Tushum"
 BTN_BALANS = "💰 Balans"
 BTN_HISOBOT = "📅 Oylik hisobot"
@@ -73,7 +79,7 @@ BTN_EXCEL = "📥 Excel yuklash"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
-        [KeyboardButton(text=BTN_ASOSIY)],
+        [KeyboardButton(text=BTN_ASOSIY), KeyboardButton(text=BTN_OLCHOVCHILAR)],
         [KeyboardButton(text=BTN_TUSHUM), KeyboardButton(text=BTN_CHIQIM)],
         [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
         [KeyboardButton(text=BTN_ARXIV), KeyboardButton(text=BTN_EXCEL)],
@@ -81,7 +87,10 @@ MENU = ReplyKeyboardMarkup(
     resize_keyboard=True,
 )
 
-MENU_BUTTONS = {BTN_ASOSIY, BTN_TUSHUM, BTN_CHIQIM, BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL}
+MENU_BUTTONS = {
+    BTN_ASOSIY, BTN_OLCHOVCHILAR, BTN_TUSHUM, BTN_CHIQIM,
+    BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL,
+}
 
 router = Router()
 
@@ -180,6 +189,15 @@ def category_kb(tx_type: str) -> InlineKeyboardMarkup:
                 row = []
     if row:
         rows.append(row)
+    rows.append([InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def olchovchilar_kb() -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text=name, callback_data=f"olch:{i}")]
+        for i, name in enumerate(OLCHOVCHILAR_CATS)
+    ]
     rows.append([InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -314,10 +332,23 @@ async def start_add(msg: Message, state: FSMContext):
     )
 
 
-@router.callback_query(AddTx.category, F.data.startswith("cat:"))
+@router.message(F.text == BTN_OLCHOVCHILAR)
+async def start_olchovchilar(msg: Message, state: FSMContext):
+    await state.clear()
+    await state.update_data(tx_type="chiqim")
+    await state.set_state(AddTx.category)
+    await msg.answer(
+        "📏 <b>O'lchovchilar</b> — kerakli o'lchovchini tanlang:",
+        reply_markup=olchovchilar_kb(),
+    )
+
+
+@router.callback_query(AddTx.category, F.data.startswith(("cat:", "olch:")))
 async def pick_category(cb: CallbackQuery, state: FSMContext):
     data = await state.get_data()
-    category = cats_for(data["tx_type"])[int(cb.data.split(":")[1])]
+    prefix, idx = cb.data.split(":", 1)
+    cats = OLCHOVCHILAR_CATS if prefix == "olch" else cats_for(data["tx_type"])
+    category = cats[int(idx)]
     await state.update_data(category=category)
     await state.set_state(AddTx.amount)
     await cb.message.edit_text(
@@ -716,9 +747,15 @@ def match_category(tx_type: str, text: str):
         if c_norm.startswith(first) or first.startswith(c_norm.split("-")[0]):
             rest = text[len(text.split()[0]):].strip()
             return cat, rest or None
-    if tx_type == "chiqim" and first.startswith("avans") and "Oylik ish haqi avans" in CHIQIM_CATS:
-        rest = text[len(text.split()[0]):].strip()
-        return "Oylik ish haqi avans", rest or None
+    if tx_type == "chiqim":
+        if first.startswith("avans") and "Oylik ish haqi avans" in CHIQIM_CATS:
+            rest = text[len(text.split()[0]):].strip()
+            return "Oylik ish haqi avans", rest or None
+        if first != "aka":
+            for cat in OLCHOVCHILAR_CATS:
+                if any(w.startswith(first) for w in _norm_cat(cat).split()):
+                    rest = text[len(text.split()[0]):].strip()
+                    return cat, rest or None
     return "Boshqa", text
 
 
