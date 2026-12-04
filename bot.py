@@ -46,7 +46,7 @@ try:
 except Exception:  # tzdata o'rnatilmagan bo'lsa — Toshkent vaqti (UTC+5)
     TZ = timezone(timedelta(hours=5))
 
-KIRIM_CATS = []
+KIRIM_CATS = ["Yangi ish tushumi", "Eski ish tushumi", "Topasyomka tushumi"]
 CHIQIM_CATS = []
 OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
          "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
@@ -54,6 +54,7 @@ OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
 BTN_KIRIM = "➕ Kirim"
 BTN_CHIQIM = "➖ Chiqim"
 BTN_ASOSIY = "📋 Asosiy"
+BTN_TUSHUM = "💵 Tushum"
 BTN_BALANS = "💰 Balans"
 BTN_HISOBOT = "📅 Oylik hisobot"
 BTN_OXIRGI = "📜 Oxirgi amallar"
@@ -62,14 +63,14 @@ BTN_EXCEL = "📥 Excel yuklash"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
-        [KeyboardButton(text=BTN_ASOSIY)],
+        [KeyboardButton(text=BTN_ASOSIY), KeyboardButton(text=BTN_TUSHUM)],
         [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
         [KeyboardButton(text=BTN_ARXIV), KeyboardButton(text=BTN_EXCEL)],
     ],
     resize_keyboard=True,
 )
 
-MENU_BUTTONS = {BTN_ASOSIY, BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL}
+MENU_BUTTONS = {BTN_ASOSIY, BTN_TUSHUM, BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL}
 
 router = Router()
 
@@ -153,10 +154,11 @@ def cats_for(tx_type: str):
 
 def category_kb(tx_type: str) -> InlineKeyboardMarkup:
     cats = cats_for(tx_type)
+    per_row = 1 if len(cats) <= 4 or any(len(c) > 14 for c in cats) else 2
     rows, row = [], []
     for i, name in enumerate(cats):
         row.append(InlineKeyboardButton(text=name, callback_data=f"cat:{i}"))
-        if len(row) == 2:
+        if len(row) == per_row:
             rows.append(row)
             row = []
     if row:
@@ -221,8 +223,8 @@ def save_tx(user_id, tx_type, amount, category, note):
     icon = "🟢" if tx_type == "kirim" else "🔴"
     text = (
         f"{icon} <b>Saqlandi</b> (#{tx_id})\n"
-        f"Turi: {tx_type.capitalize()}\n"
-        f"Kategoriya: {html.escape(category)}\n"
+        f"Turi: {'Tushum' if tx_type == 'kirim' else 'Chiqim'}\n"
+        f"Bo'lim: {html.escape(category)}\n"
         f"Summa: {money(amount)}\n"
     )
     if note:
@@ -282,14 +284,15 @@ async def cb_cancel(cb: CallbackQuery, state: FSMContext):
 
 # ---------- Bosqichma-bosqich kiritish ----------
 
-@router.message(F.text.in_({BTN_KIRIM, BTN_CHIQIM}))
+@router.message(F.text.in_({BTN_KIRIM, BTN_TUSHUM, BTN_CHIQIM}))
 async def start_add(msg: Message, state: FSMContext):
-    tx_type = "kirim" if msg.text == BTN_KIRIM else "chiqim"
+    tx_type = "kirim" if msg.text in {BTN_KIRIM, BTN_TUSHUM} else "chiqim"
     await state.clear()
     await state.update_data(tx_type=tx_type)
     await state.set_state(AddTx.category)
+    label = "💵 Tushum" if tx_type == "kirim" else "🔴 Chiqim"
     await msg.answer(
-        f"{'🟢 Kirim' if tx_type == 'kirim' else '🔴 Chiqim'} — kategoriyani tanlang:",
+        f"{label} — bo'limni tanlang:",
         reply_markup=category_kb(tx_type),
     )
 
@@ -681,7 +684,7 @@ QUICK_RE = re.compile(
 
 
 def _norm_cat(s: str) -> str:
-    return s.lower().replace("'", "").replace("’", "").replace("`", "")
+    return s.lower().replace("'", "").replace("’", "").replace("`", "").replace("toposyomka", "topasyomka")
 
 
 def match_category(tx_type: str, text: str):
