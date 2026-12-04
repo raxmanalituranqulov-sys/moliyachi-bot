@@ -46,12 +46,8 @@ try:
 except Exception:  # tzdata o'rnatilmagan bo'lsa — Toshkent vaqti (UTC+5)
     TZ = timezone(timedelta(hours=5))
 
-KIRIM_CATS = ["Maosh", "Biznes", "Yangi ish", "Dagavor", "Sovg'a", "Qarz qaytdi", "Boshqa"]
-CHIQIM_CATS = [
-    "Oziq-ovqat", "Transport", "Kommunal", "Aloqa", "Ta'lim",
-    "Loyiha chizganlik uchun", "O'lchovga chiqqani uchun", "Yangi ish",
-    "Qarz berildi", "Boshqa",
-]
+KIRIM_CATS = []
+CHIQIM_CATS = []
 OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
          "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
 
@@ -65,15 +61,13 @@ BTN_EXCEL = "📥 Excel yuklash"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
-        [KeyboardButton(text=BTN_KIRIM), KeyboardButton(text=BTN_CHIQIM)],
         [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
-        [KeyboardButton(text=BTN_OXIRGI), KeyboardButton(text=BTN_ARXIV)],
-        [KeyboardButton(text=BTN_EXCEL)],
+        [KeyboardButton(text=BTN_ARXIV), KeyboardButton(text=BTN_EXCEL)],
     ],
     resize_keyboard=True,
 )
 
-MENU_BUTTONS = {BTN_KIRIM, BTN_CHIQIM, BTN_BALANS, BTN_HISOBOT, BTN_OXIRGI, BTN_ARXIV, BTN_EXCEL}
+MENU_BUTTONS = {BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL}
 
 router = Router()
 
