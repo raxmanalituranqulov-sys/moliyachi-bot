@@ -53,6 +53,7 @@ OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
 
 BTN_KIRIM = "➕ Kirim"
 BTN_CHIQIM = "➖ Chiqim"
+BTN_ASOSIY = "📋 Asosiy"
 BTN_BALANS = "💰 Balans"
 BTN_HISOBOT = "📅 Oylik hisobot"
 BTN_OXIRGI = "📜 Oxirgi amallar"
@@ -61,13 +62,14 @@ BTN_EXCEL = "📥 Excel yuklash"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
+        [KeyboardButton(text=BTN_ASOSIY)],
         [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
         [KeyboardButton(text=BTN_ARXIV), KeyboardButton(text=BTN_EXCEL)],
     ],
     resize_keyboard=True,
 )
 
-MENU_BUTTONS = {BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL}
+MENU_BUTTONS = {BTN_ASOSIY, BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL}
 
 router = Router()
 
@@ -76,6 +78,11 @@ class AddTx(StatesGroup):
     category = State()
     amount = State()
     note = State()
+
+
+class AsosiyState(StatesGroup):
+    sana = State()
+    ish = State()
 
 
 # ---------- Yordamchi funksiyalar ----------
@@ -300,11 +307,127 @@ async def pick_category(cb: CallbackQuery, state: FSMContext):
     await cb.answer()
 
 
+ASOSIY_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [
+        InlineKeyboardButton(text="📅 Sana", callback_data="asosiy:sana"),
+        InlineKeyboardButton(text="📝 Ish nomi / izoh", callback_data="asosiy:ish"),
+    ],
+    [
+        InlineKeyboardButton(text="📜 Saqlanganlar", callback_data="asosiy:list"),
+        InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel"),
+    ],
+])
+
+
+def sana_kb() -> InlineKeyboardMarkup:
+    today = datetime.now(TZ).strftime("%Y-%m-%d")
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"📆 Bugun ({today})", callback_data="asosiy:today")],
+        [InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel")],
+    ])
+
+
+ISH_KB = InlineKeyboardMarkup(inline_keyboard=[[
+    InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel"),
+]])
+
+
+@router.message(F.text == BTN_ASOSIY)
+async def show_asosiy(msg: Message, state: FSMContext):
+    await state.clear()
+    await msg.answer(
+        "📋 <b>Asosiy bo'limi</b>\n\nKerakli bandni tanlang:",
+        reply_markup=ASOSIY_KB,
+    )
+
+
+@router.callback_query(F.data == "asosiy:sana")
+async def asosiy_pick_sana(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(AsosiyState.sana)
+    await cb.message.edit_text(
+        "📅 <b>Sanani kiriting</b> (masalan: <code>2026-12-04</code> yoki <code>04.12.2026</code>):",
+        reply_markup=sana_kb(),
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data == "asosiy:ish")
+async def asosiy_pick_ish(cb: CallbackQuery, state: FSMContext):
+    await state.set_state(AsosiyState.ish)
+    await cb.message.edit_text(
+        "📝 <b>Ish nomi / izohni</b> yozing:",
+        reply_markup=ISH_KB,
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data == "asosiy:list")
+async def asosiy_list(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    rows = db.recent_asosiy(cb.from_user.id, 10)
+    if not rows:
+        await cb.message.edit_text(
+            "📋 <b>Asosiy bo'limi</b>\n\nHali hech narsa saqlanmagan.",
+            reply_markup=ASOSIY_KB,
+        )
+        await cb.answer()
+        return
+    lines = ["📋 <b>Asosiy — oxirgi saqlanganlar:</b>", ""]
+    for r in rows:
+        label = "📅 Sana" if r["kind"] == "sana" else "📝 Ish nomi / izoh"
+        lines.append(f"• <b>#{r['id']}</b> {label}: {html.escape(r['value'])}")
+    await cb.message.edit_text("\n".join(lines), reply_markup=ASOSIY_KB)
+    await cb.answer()
+
+
+@router.callback_query(AsosiyState.sana, F.data == "asosiy:today")
+async def asosiy_save_today(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    today = datetime.now(TZ).strftime("%Y-%m-%d")
+    entry_id = db.add_asosiy(cb.from_user.id, "sana", today, now_str())
+    await cb.message.edit_text(
+        f"✅ <b>Sana saqlandi</b> (#{entry_id}): <b>{today}</b>\n\n"
+        "Yana band tanlashingiz mumkin:",
+        reply_markup=ASOSIY_KB,
+    )
+    await cb.answer()
+
+
 @router.message(AddTx.amount, F.text.in_(MENU_BUTTONS))
 @router.message(AddTx.note, F.text.in_(MENU_BUTTONS))
+@router.message(AsosiyState.sana, F.text.in_(MENU_BUTTONS))
+@router.message(AsosiyState.ish, F.text.in_(MENU_BUTTONS))
 async def interrupted(msg: Message, state: FSMContext):
     await state.clear()
     await msg.answer("Kiritish bekor qilindi. Tugmani qaytadan bosing.", reply_markup=MENU)
+
+
+@router.message(AsosiyState.sana)
+async def asosiy_enter_sana(msg: Message, state: FSMContext):
+    val = (msg.text or "").strip()[:100]
+    if not val:
+        await msg.answer("⚠️ Sanani yozing. Masalan: <code>2026-12-04</code>")
+        return
+    await state.clear()
+    entry_id = db.add_asosiy(msg.from_user.id, "sana", val, now_str())
+    await msg.answer(
+        f"✅ <b>Sana saqlandi</b> (#{entry_id}): <b>{html.escape(val)}</b>",
+        reply_markup=ASOSIY_KB,
+    )
+
+
+@router.message(AsosiyState.ish)
+async def asosiy_enter_ish(msg: Message, state: FSMContext):
+    val = (msg.text or "").strip()[:300]
+    if not val:
+        await msg.answer("⚠️ Ish nomi yoki izohni yozing.")
+        return
+    await state.clear()
+    entry_id = db.add_asosiy(msg.from_user.id, "ish", val, now_str())
+    await msg.answer(
+        f"✅ <b>Ish nomi / izoh saqlandi</b> (#{entry_id}): <b>{html.escape(val)}</b>",
+        reply_markup=ASOSIY_KB,
+    )
 
 
 @router.message(AddTx.amount)
@@ -405,7 +528,7 @@ def _write_tx_sheet(ws, tx_rows, total_label: str, hdr_font: Font, hdr_fill: Pat
     _auto_width(ws)
 
 
-def build_excel(rows, archive_rows=None) -> bytes:
+def build_excel(rows, archive_rows=None, asosiy_rows=None) -> bytes:
     wb = Workbook()
     hdr_font = Font(bold=True)
     hdr_fill = PatternFill("solid", fgColor="E8EEF5")
@@ -430,6 +553,17 @@ def build_excel(rows, archive_rows=None) -> bytes:
                 ws_arch.cell(row=ws_arch.max_row, column=col_idx).number_format = "#,##0"
         _auto_width(ws_arch)
 
+    if asosiy_rows:
+        ws_as = wb.create_sheet("Asosiy")
+        ws_as.append(["ID", "Band", "Qiymat", "Kiritilgan vaqt"])
+        for cell in ws_as[1]:
+            cell.font = hdr_font
+            cell.fill = hdr_fill
+        for r in asosiy_rows:
+            label = "Sana" if r["kind"] == "sana" else "Ish nomi / izoh"
+            ws_as.append([r["id"], label, r["value"], r["created_at"]])
+        _auto_width(ws_as)
+
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -439,11 +573,12 @@ def build_excel(rows, archive_rows=None) -> bytes:
 @router.message(Command("excel"))
 async def export_all_excel(msg: Message):
     rows = db.all_transactions(msg.from_user.id)
-    if not rows:
+    asosiy_rows = db.all_asosiy(msg.from_user.id)
+    if not rows and not asosiy_rows:
         await msg.answer("Hali hech qanday amal kiritilmagan.")
         return
     archive = db.monthly_archive(msg.from_user.id)
-    data = build_excel(rows, archive_rows=archive)
+    data = build_excel(rows, archive_rows=archive, asosiy_rows=asosiy_rows)
     fname = f"moliyachi_barcha_{datetime.now(TZ).strftime('%Y-%m-%d')}.xlsx"
     await msg.answer_document(
         BufferedInputFile(data, filename=fname),
@@ -456,11 +591,12 @@ async def export_excel_cb(cb: CallbackQuery):
     target = cb.data.split(":", 1)[1]
     if target == "all":
         rows = db.all_transactions(cb.from_user.id)
-        if not rows:
+        asosiy_rows = db.all_asosiy(cb.from_user.id)
+        if not rows and not asosiy_rows:
             await cb.answer("Hali ma'lumot yo'q", show_alert=True)
             return
         archive = db.monthly_archive(cb.from_user.id)
-        data = build_excel(rows, archive_rows=archive)
+        data = build_excel(rows, archive_rows=archive, asosiy_rows=asosiy_rows)
         fname = f"moliyachi_barcha_{datetime.now(TZ).strftime('%Y-%m-%d')}.xlsx"
         caption = f"📥 Barcha ma'lumotlar ({len(rows)} ta amal)"
     else:

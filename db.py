@@ -112,6 +112,14 @@ def init_db():
             created_at  TEXT NOT NULL
         )""",
         "CREATE INDEX IF NOT EXISTS idx_tx_user_date ON transactions (user_id, created_at)",
+        f"""CREATE TABLE IF NOT EXISTS asosiy_entries (
+            id          {id_col},
+            user_id     BIGINT NOT NULL,
+            kind        TEXT NOT NULL CHECK (kind IN ('sana', 'ish')),
+            value       TEXT NOT NULL,
+            created_at  TEXT NOT NULL
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_asosiy_user ON asosiy_entries (user_id, id)",
     ]
     with connect() as c:
         for s in statements:
@@ -227,3 +235,28 @@ def monthly_archive(user_id: int):
         {"month": m, "kirim": v["kirim"], "chiqim": v["chiqim"]}
         for m, v in sorted(agg.items(), reverse=True)
     ]
+
+
+# ---------- Asosiy bo'limi ----------
+
+def add_asosiy(user_id: int, kind: str, value: str, created_at: str) -> int:
+    row = _one(
+        "INSERT INTO asosiy_entries (user_id, kind, value, created_at) "
+        "VALUES (?, ?, ?, ?) RETURNING id",
+        (user_id, kind, value, created_at),
+    )
+    return row["id"]
+
+
+def recent_asosiy(user_id: int, limit: int = 10):
+    return _all(
+        "SELECT * FROM asosiy_entries WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+        (user_id, limit),
+    )
+
+
+def all_asosiy(user_id: int):
+    return _all(
+        "SELECT * FROM asosiy_entries WHERE user_id = ? ORDER BY id",
+        (user_id,),
+    )
