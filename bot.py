@@ -46,10 +46,11 @@ try:
 except Exception:  # tzdata o'rnatilmagan bo'lsa — Toshkent vaqti (UTC+5)
     TZ = timezone(timedelta(hours=5))
 
-KIRIM_CATS = ["Maosh", "Biznes", "Sovg'a", "Qarz qaytdi", "Boshqa"]
+KIRIM_CATS = ["Maosh", "Biznes", "Yangi ish", "Sovg'a", "Qarz qaytdi", "Boshqa"]
 CHIQIM_CATS = [
     "Oziq-ovqat", "Transport", "Kommunal", "Aloqa", "Ta'lim",
-    "Loyiha chizganlik uchun", "O'lchovga chiqqani uchun", "Qarz berildi", "Boshqa",
+    "Loyiha chizganlik uchun", "O'lchovga chiqqani uchun", "Yangi ish",
+    "Qarz berildi", "Boshqa",
 ]
 OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
          "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
