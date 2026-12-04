@@ -82,6 +82,7 @@ OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
 BTN_KIRIM = "➕ Kirim"
 BTN_CHIQIM = "🔴 Chiqim"
 BTN_ASOSIY = "📋 Asosiy"
+BTN_HISOB = "📊 Hisob"
 BTN_OLCHOVCHILAR = "📏 O'lchovchilar"
 BTN_CHIZUVCHILAR = "✏️ Chizuvchilar"
 BTN_TUSHUM = "💵 Tushum"
@@ -93,7 +94,7 @@ BTN_EXCEL = "📥 Excel yuklash"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
-        [KeyboardButton(text=BTN_ASOSIY)],
+        [KeyboardButton(text=BTN_ASOSIY), KeyboardButton(text=BTN_HISOB)],
         [KeyboardButton(text=BTN_TUSHUM), KeyboardButton(text=BTN_CHIQIM)],
         [KeyboardButton(text=BTN_OLCHOVCHILAR), KeyboardButton(text=BTN_CHIZUVCHILAR)],
         [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
@@ -103,7 +104,7 @@ MENU = ReplyKeyboardMarkup(
 )
 
 MENU_BUTTONS = {
-    BTN_ASOSIY, BTN_OLCHOVCHILAR, BTN_CHIZUVCHILAR, BTN_TUSHUM, BTN_CHIQIM,
+    BTN_ASOSIY, BTN_HISOB, BTN_OLCHOVCHILAR, BTN_CHIZUVCHILAR, BTN_TUSHUM, BTN_CHIQIM,
     BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL,
 }
 
@@ -537,6 +538,204 @@ async def skip_note(cb: CallbackQuery, state: FSMContext):
 
 # ---------- Ko'rish ----------
 
+def _summarize_rows(rows):
+    olch_set, chiz_set = set(OLCHOVCHILAR_CATS), set(CHIZUVCHILAR_CATS)
+    s = {
+        "tushum": Decimal(0), "tushum_cnt": 0,
+        "chiqim": Decimal(0), "chiqim_cnt": 0,
+        "olch": Decimal(0), "olch_cnt": 0,
+        "chiz": Decimal(0), "chiz_cnt": 0,
+        "by_cat": {},
+    }
+    for r in rows:
+        amt, t, cat = r["amount"], r["type"], r["category"]
+        if t == "kirim":
+            s["tushum"] += amt
+            s["tushum_cnt"] += 1
+        else:
+            s["chiqim"] += amt
+            s["chiqim_cnt"] += 1
+            if cat in olch_set:
+                s["olch"] += amt
+                s["olch_cnt"] += 1
+            elif cat in chiz_set:
+                s["chiz"] += amt
+                s["chiz_cnt"] += 1
+        key = (t, cat)
+        if key not in s["by_cat"]:
+            s["by_cat"][key] = [Decimal(0), 0]
+        s["by_cat"][key][0] += amt
+        s["by_cat"][key][1] += 1
+    s["other_chiqim"] = s["chiqim"] - s["olch"] - s["chiz"]
+    return s
+
+
+def hisob_kb() -> InlineKeyboardMarkup:
+    cur = current_month()
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="🟢 Jami tushum", callback_data="hisob:tushum"),
+            InlineKeyboardButton(text="🔴 Jami chiqim", callback_data="hisob:chiqim"),
+        ],
+        [
+            InlineKeyboardButton(text="📏 O'lchovchilar jami", callback_data="hisob:olch"),
+            InlineKeyboardButton(text="✏️ Chizuvchilar jami", callback_data="hisob:chiz"),
+        ],
+        [
+            InlineKeyboardButton(text="📅 Hafta oxiri (Shanba)", callback_data="hisob:shanba:0"),
+            InlineKeyboardButton(text="🗓 Oy tekshiruv", callback_data=f"hisob:oy:{cur}"),
+        ],
+        [InlineKeyboardButton(text="❌ Yopish", callback_data="cancel")],
+    ])
+
+
+def _hisob_back_kb(extra_row=None) -> InlineKeyboardMarkup:
+    rows = [extra_row] if extra_row else []
+    rows.append([InlineKeyboardButton(text="🔙 Hisob menyusi", callback_data="hisob:menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _cat_breakdown_lines(by_cat, tx_type: str, total: Decimal):
+    items = sorted(
+        ((cat, val[0], val[1]) for (t, cat), val in by_cat.items() if t == tx_type),
+        key=lambda x: x[1],
+        reverse=True,
+    )
+    lines = []
+    for cat, amt, cnt in items:
+        pct = amt / total * 100 if total else 0
+        lines.append(f"• {html.escape(cat)} — {money(amt)} ({pct:.0f}%, {cnt} ta)")
+    return lines
+
+
+def build_hisob_tushum(user_id: int) -> str:
+    s = _summarize_rows(db.all_transactions(user_id))
+    lines = [
+        "🟢 <b>Jami tushum</b>",
+        "",
+        f"Umumiy: <b>{money(s['tushum'])}</b> ({s['tushum_cnt']} ta amal)",
+    ]
+    cat_lines = _cat_breakdown_lines(s["by_cat"], "kirim", s["tushum"])
+    if cat_lines:
+        lines += ["", "<b>Bo'limlar bo'yicha:</b>"] + cat_lines
+    return "\n".join(lines)
+
+
+def build_hisob_group(user_id: int, title: str, cats) -> str:
+    s = _summarize_rows(db.all_transactions(user_id))
+    total, total_cnt = Decimal(0), 0
+    lines = []
+    for cat in cats:
+        amt, cnt = s["by_cat"].get(("chiqim", cat), (Decimal(0), 0))
+        total += amt
+        total_cnt += cnt
+        lines.append(f"• {html.escape(cat)} — <b>{money(amt)}</b> ({cnt} ta)")
+    return "\n".join([
+        f"<b>{title}</b>",
+        "",
+        f"Jami: <b>{money(total)}</b> ({total_cnt} ta amal)",
+        "",
+        *lines,
+    ])
+
+
+def build_hisob_chiqim(user_id: int) -> str:
+    s = _summarize_rows(db.all_transactions(user_id))
+    lines = [
+        "🔴 <b>Jami chiqim</b>",
+        "",
+        f"Umumiy chiqim: <b>{money(s['chiqim'])}</b> ({s['chiqim_cnt']} ta amal)",
+        f"• Chiqim bo'limi: {money(s['other_chiqim'])}",
+        f"• O'lchovchilar jami: {money(s['olch'])} ({s['olch_cnt']} ta)",
+        f"• Chizuvchilar jami: {money(s['chiz'])} ({s['chiz_cnt']} ta)",
+    ]
+    cat_lines = _cat_breakdown_lines(s["by_cat"], "chiqim", s["chiqim"])
+    if cat_lines:
+        lines += ["", "<b>Batafsil:</b>"] + cat_lines
+    return "\n".join(lines)
+
+
+def build_hisob_shanba(user_id: int, offset: int = 0) -> tuple[str, InlineKeyboardMarkup]:
+    today = datetime.now(TZ).date()
+    mon = today - timedelta(days=today.weekday()) + timedelta(weeks=offset)
+    sat = mon + timedelta(days=5)
+    start_s, end_s = mon.strftime("%Y-%m-%d"), sat.strftime("%Y-%m-%d")
+    s = _summarize_rows(db.range_transactions(user_id, start_s, end_s))
+    sof = s["tushum"] - s["chiqim"]
+    lines = [
+        f"📅 <b>Hafta oxiri (Shanba: {sat.strftime('%d.%m.%Y')})</b>",
+        f"Davr: {mon.strftime('%d.%m.%Y')} — {sat.strftime('%d.%m.%Y')}",
+        "",
+        f"🟢 Jami tushum: <b>{money(s['tushum'])}</b> ({s['tushum_cnt']} ta)",
+        f"🔴 Jami chiqim: <b>{money(s['chiqim'])}</b> ({s['chiqim_cnt']} ta)",
+        f"   • Chiqim bo'limi: {money(s['other_chiqim'])}",
+        f"   • O'lchovchilar: {money(s['olch'])}",
+        f"   • Chizuvchilar: {money(s['chiz'])}",
+        f"{'✅' if sof >= 0 else '⚠️'} Haftalik qoldiq: <b>{money(sof)}</b>",
+    ]
+    nav = [InlineKeyboardButton(text="◀️ Oldingi hafta", callback_data=f"hisob:shanba:{offset - 1}")]
+    if offset < 0:
+        nav.append(InlineKeyboardButton(text="Keyingi hafta ▶️", callback_data=f"hisob:shanba:{offset + 1}"))
+    return "\n".join(lines), _hisob_back_kb(nav)
+
+
+def build_hisob_oy(user_id: int, month: str) -> tuple[str, InlineKeyboardMarkup]:
+    s = _summarize_rows(db.month_transactions(user_id, month))
+    sof = s["tushum"] - s["chiqim"]
+    lines = [
+        f"🗓 <b>Oy tekshiruv — {month_title(month)}</b>",
+        "",
+        f"🟢 Jami tushum: <b>{money(s['tushum'])}</b> ({s['tushum_cnt']} ta)",
+        f"🔴 Jami chiqim: <b>{money(s['chiqim'])}</b> ({s['chiqim_cnt']} ta)",
+        f"   • Chiqim bo'limi: {money(s['other_chiqim'])}",
+        f"   • O'lchovchilar jami: {money(s['olch'])} ({s['olch_cnt']} ta)",
+        f"   • Chizuvchilar jami: {money(s['chiz'])} ({s['chiz_cnt']} ta)",
+        f"{'✅' if sof >= 0 else '⚠️'} Sof qoldiq: <b>{money(sof)}</b>",
+    ]
+    if s["tushum"] > 0:
+        lines.append(f"📈 Tejash darajasi: {sof / s['tushum'] * 100:.0f}%")
+    nav = [InlineKeyboardButton(text="◀️ Oldingi oy", callback_data=f"hisob:oy:{shift_month(month, -1)}")]
+    if month < current_month():
+        nav.append(InlineKeyboardButton(text="Keyingi oy ▶️", callback_data=f"hisob:oy:{shift_month(month, 1)}"))
+    return "\n".join(lines), _hisob_back_kb(nav)
+
+
+@router.message(F.text == BTN_HISOB)
+async def show_hisob(msg: Message, state: FSMContext):
+    await state.clear()
+    await msg.answer("📊 <b>Hisob bo'limi</b>\n\nKerakli hisobni tanlang:", reply_markup=hisob_kb())
+
+
+@router.callback_query(F.data.startswith("hisob:"))
+async def cb_hisob(cb: CallbackQuery):
+    parts = cb.data.split(":")
+    action = parts[1]
+    uid = cb.from_user.id
+    if action == "menu":
+        await cb.message.edit_text("📊 <b>Hisob bo'limi</b>\n\nKerakli hisobni tanlang:", reply_markup=hisob_kb())
+    elif action == "tushum":
+        await cb.message.edit_text(build_hisob_tushum(uid), reply_markup=_hisob_back_kb())
+    elif action == "olch":
+        await cb.message.edit_text(
+            build_hisob_group(uid, "📏 O'lchovchilar jami", OLCHOVCHILAR_CATS),
+            reply_markup=_hisob_back_kb(),
+        )
+    elif action == "chiz":
+        await cb.message.edit_text(
+            build_hisob_group(uid, "✏️ Chizuvchilar jami", CHIZUVCHILAR_CATS),
+            reply_markup=_hisob_back_kb(),
+        )
+    elif action == "chiqim":
+        await cb.message.edit_text(build_hisob_chiqim(uid), reply_markup=_hisob_back_kb())
+    elif action == "shanba":
+        text, kb = build_hisob_shanba(uid, int(parts[2]))
+        await cb.message.edit_text(text, reply_markup=kb)
+    elif action == "oy":
+        text, kb = build_hisob_oy(uid, parts[2])
+        await cb.message.edit_text(text, reply_markup=kb)
+    await cb.answer()
+
+
 @router.message(F.text == BTN_BALANS)
 async def show_balance(msg: Message):
     kirim, chiqim = db.balance(msg.from_user.id)
@@ -615,6 +814,24 @@ def build_excel(rows, archive_rows=None, asosiy_rows=None) -> bytes:
     _write_tx_sheet(ws_chiqim, [r for r in rows if r["type"] == "chiqim"], "Jami chiqim", hdr_font, hdr_fill)
 
     if archive_rows is not None:
+        ws_hisob = wb.create_sheet("Hisob")
+        s = _summarize_rows(rows)
+        ws_hisob.append(["Ko'rsatkich", "Summa"])
+        for cell in ws_hisob[1]:
+            cell.font = hdr_font
+            cell.fill = hdr_fill
+        for label, val in (
+            ("Jami tushum", s["tushum"]),
+            ("O'lchovchilar jami", s["olch"]),
+            ("Chizuvchilar jami", s["chiz"]),
+            ("Chiqim bo'limi", s["other_chiqim"]),
+            ("Jami chiqim", s["chiqim"]),
+            ("Sof qoldiq", s["tushum"] - s["chiqim"]),
+        ):
+            ws_hisob.append([label, _excel_num(val)])
+            ws_hisob.cell(row=ws_hisob.max_row, column=2).number_format = "#,##0"
+        _auto_width(ws_hisob)
+
         ws_arch = wb.create_sheet("Oylik jamlanma")
         ws_arch.append(["Oy", "Kirim", "Chiqim", "Sof qoldiq"])
         for cell in ws_arch[1]:

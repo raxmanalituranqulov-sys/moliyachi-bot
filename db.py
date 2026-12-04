@@ -221,6 +221,17 @@ def all_transactions(user_id: int):
     return [{**dict(r), "amount": _to_dec(r["amount"])} for r in rows]
 
 
+def range_transactions(user_id: int, start_date: str, end_date: str):
+    """start_date, end_date: 'YYYY-MM-DD' (ikkalasi ham kiritiladi)."""
+    rows = _all(
+        "SELECT * FROM transactions "
+        "WHERE user_id = ? AND substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ? "
+        "ORDER BY created_at, id",
+        (user_id, start_date, end_date),
+    )
+    return [{**dict(r), "amount": _to_dec(r["amount"])} for r in rows]
+
+
 def monthly_archive(user_id: int):
     """Barcha oylar bo'yicha jamlanma: oy, kirim, chiqim."""
     rows = _all(
