@@ -63,6 +63,19 @@ OLCHOVCHILAR_CATS = [
     "O'lchovchi 2 Azamat aka",
     "O'lchovchi 3 Akrom aka",
 ]
+CHIZUVCHILAR_CATS = [
+    "Asosiy chizuvchi 1 Avazov Samandar",
+    "Chizuvchi 2 Ergashev Azamatjon",
+    "Chizuvchi 3 Gofurjonov Azizjon",
+    "Chizuvchi 4 Ismatov Shohrux",
+    "Chizuvchi 5 Mamasoliyev Azimjon",
+    "Chizuvchi 6 Mirsodiqov Mirzohid",
+    "Chizuvchi 7 Normirzayev Asilbek",
+    "Chizuvchi 8 Orifjonov Temurmalik",
+    "Chizuvchi 9 Sodiqjonov Asadbek",
+    "Chizuvchi 10 Temiraliyev Sirajiddin",
+    "Chizuvchi 11 Yusufjanov Fayoz",
+]
 OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
          "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
 
@@ -70,6 +83,7 @@ BTN_KIRIM = "➕ Kirim"
 BTN_CHIQIM = "🔴 Chiqim"
 BTN_ASOSIY = "📋 Asosiy"
 BTN_OLCHOVCHILAR = "📏 O'lchovchilar"
+BTN_CHIZUVCHILAR = "✏️ Chizuvchilar"
 BTN_TUSHUM = "💵 Tushum"
 BTN_BALANS = "💰 Balans"
 BTN_HISOBOT = "📅 Oylik hisobot"
@@ -79,8 +93,9 @@ BTN_EXCEL = "📥 Excel yuklash"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
-        [KeyboardButton(text=BTN_ASOSIY), KeyboardButton(text=BTN_OLCHOVCHILAR)],
+        [KeyboardButton(text=BTN_ASOSIY)],
         [KeyboardButton(text=BTN_TUSHUM), KeyboardButton(text=BTN_CHIQIM)],
+        [KeyboardButton(text=BTN_OLCHOVCHILAR), KeyboardButton(text=BTN_CHIZUVCHILAR)],
         [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
         [KeyboardButton(text=BTN_ARXIV), KeyboardButton(text=BTN_EXCEL)],
     ],
@@ -88,7 +103,7 @@ MENU = ReplyKeyboardMarkup(
 )
 
 MENU_BUTTONS = {
-    BTN_ASOSIY, BTN_OLCHOVCHILAR, BTN_TUSHUM, BTN_CHIQIM,
+    BTN_ASOSIY, BTN_OLCHOVCHILAR, BTN_CHIZUVCHILAR, BTN_TUSHUM, BTN_CHIQIM,
     BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL,
 }
 
@@ -193,10 +208,10 @@ def category_kb(tx_type: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def olchovchilar_kb() -> InlineKeyboardMarkup:
+def list_kb(cats, prefix: str) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(text=name, callback_data=f"olch:{i}")]
-        for i, name in enumerate(OLCHOVCHILAR_CATS)
+        [InlineKeyboardButton(text=name, callback_data=f"{prefix}:{i}")]
+        for i, name in enumerate(cats)
     ]
     rows.append([InlineKeyboardButton(text="❌ Bekor qilish", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -332,22 +347,30 @@ async def start_add(msg: Message, state: FSMContext):
     )
 
 
-@router.message(F.text == BTN_OLCHOVCHILAR)
-async def start_olchovchilar(msg: Message, state: FSMContext):
+@router.message(F.text.in_({BTN_OLCHOVCHILAR, BTN_CHIZUVCHILAR}))
+async def start_worker_chiqim(msg: Message, state: FSMContext):
     await state.clear()
     await state.update_data(tx_type="chiqim")
     await state.set_state(AddTx.category)
-    await msg.answer(
-        "📏 <b>O'lchovchilar</b> — kerakli o'lchovchini tanlang:",
-        reply_markup=olchovchilar_kb(),
-    )
+    if msg.text == BTN_OLCHOVCHILAR:
+        title = "📏 <b>O'lchovchilar</b> — kerakli o'lchovchini tanlang:"
+        kb = list_kb(OLCHOVCHILAR_CATS, "olch")
+    else:
+        title = "✏️ <b>Chizuvchilar</b> — kerakli chizuvchini tanlang:"
+        kb = list_kb(CHIZUVCHILAR_CATS, "chiz")
+    await msg.answer(title, reply_markup=kb)
 
 
-@router.callback_query(AddTx.category, F.data.startswith(("cat:", "olch:")))
+@router.callback_query(AddTx.category, F.data.startswith(("cat:", "olch:", "chiz:")))
 async def pick_category(cb: CallbackQuery, state: FSMContext):
     data = await state.get_data()
     prefix, idx = cb.data.split(":", 1)
-    cats = OLCHOVCHILAR_CATS if prefix == "olch" else cats_for(data["tx_type"])
+    if prefix == "olch":
+        cats = OLCHOVCHILAR_CATS
+    elif prefix == "chiz":
+        cats = CHIZUVCHILAR_CATS
+    else:
+        cats = cats_for(data["tx_type"])
     category = cats[int(idx)]
     await state.update_data(category=category)
     await state.set_state(AddTx.amount)
@@ -751,8 +774,8 @@ def match_category(tx_type: str, text: str):
         if first.startswith("avans") and "Oylik ish haqi avans" in CHIQIM_CATS:
             rest = text[len(text.split()[0]):].strip()
             return "Oylik ish haqi avans", rest or None
-        if first != "aka":
-            for cat in OLCHOVCHILAR_CATS:
+        if first not in {"aka", "asosiy", "chizuvchi", "olchovchi"}:
+            for cat in OLCHOVCHILAR_CATS + CHIZUVCHILAR_CATS:
                 if any(w.startswith(first) for w in _norm_cat(cat).split()):
                     rest = text[len(text.split()[0]):].strip()
                     return cat, rest or None
