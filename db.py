@@ -123,6 +123,7 @@ def init_db():
         f"""CREATE TABLE IF NOT EXISTS yangi_ishlar (
             id                  {id_col},
             user_id             BIGINT NOT NULL,
+            turi                TEXT NOT NULL DEFAULT 'Yangi ishdan tushum',
             mijoz_tel           TEXT NOT NULL,
             kelishilgan_summa   {money} NOT NULL,
             avans_summa         {money} NOT NULL,
@@ -142,6 +143,12 @@ def init_db():
     with connect() as c:
         for s in statements:
             c.execute(s)
+        if PG:
+            c.execute("ALTER TABLE yangi_ishlar ADD COLUMN IF NOT EXISTS turi TEXT NOT NULL DEFAULT 'Yangi ishdan tushum'")
+        else:
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(yangi_ishlar)").fetchall()}
+            if "turi" not in cols:
+                c.execute("ALTER TABLE yangi_ishlar ADD COLUMN turi TEXT NOT NULL DEFAULT 'Yangi ishdan tushum'")
 
 
 # ---------- Foydalanuvchilar ----------
@@ -311,15 +318,16 @@ def _db_num(v):
     return d if PG else str(d)
 
 
-def add_yangi_ish(user_id: int, data: dict, created_at: str) -> int:
+def add_yangi_ish(user_id: int, data: dict, created_at: str, turi: str = "Yangi ishdan tushum") -> int:
     row = _one(
         "INSERT INTO yangi_ishlar ("
-        "user_id, mijoz_tel, kelishilgan_summa, avans_summa, mijoz_qoldiq, "
+        "user_id, turi, mijoz_tel, kelishilgan_summa, avans_summa, mijoz_qoldiq, "
         "mijoz_fio, adres_arentir, chizuvchi, olchovchi, "
         "olchovchi_summa, olchovchi_avans, olchovchi_astatka, ish_beruvchi, created_at"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         (
             user_id,
+            turi,
             data["mijoz_tel"],
             _db_num(data["kelishilgan_summa"]),
             _db_num(data["avans_summa"]),
@@ -338,11 +346,17 @@ def add_yangi_ish(user_id: int, data: dict, created_at: str) -> int:
     return row["id"]
 
 
-def recent_yangi_ish(user_id: int, limit: int = 10):
-    rows = _all(
-        "SELECT * FROM yangi_ishlar WHERE user_id = ? ORDER BY id DESC LIMIT ?",
-        (user_id, limit),
-    )
+def recent_yangi_ish(user_id: int, limit: int = 10, turi: str | None = None):
+    if turi:
+        rows = _all(
+            "SELECT * FROM yangi_ishlar WHERE user_id = ? AND turi = ? ORDER BY id DESC LIMIT ?",
+            (user_id, turi, limit),
+        )
+    else:
+        rows = _all(
+            "SELECT * FROM yangi_ishlar WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+            (user_id, limit),
+        )
     return [_norm_yangi_ish(r) for r in rows]
 
 

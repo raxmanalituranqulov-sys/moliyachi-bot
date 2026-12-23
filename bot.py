@@ -427,9 +427,11 @@ async def pick_category(cb: CallbackQuery, state: FSMContext):
     else:
         cats = cats_for(data["tx_type"])
     category = cats[int(idx)]
-    if prefix == "cat" and data.get("tx_type") == "kirim" and category == "Yangi ishdan tushum":
+    if prefix == "cat" and data.get("tx_type") == "kirim" and category in ("Yangi ishdan tushum", "Eski ish tushumi"):
+        kind = "yangi" if category == "Yangi ishdan tushum" else "eski"
+        _YI_ACTIVE_KIND[cb.from_user.id] = kind
         await state.clear()
-        text, kb = _yi_panel(cb.from_user.id)
+        text, kb = _yi_panel(cb.from_user.id, kind)
         await cb.message.edit_text(text, reply_markup=kb)
         await cb.answer()
         return
@@ -532,7 +534,9 @@ async def asosiy_save_today(cb: CallbackQuery, state: FSMContext):
     await cb.answer()
 
 
-_YI_DRAFTS: dict[int, dict] = {}
+_YI_KINDS = {"yangi": "Yangi ishdan tushum", "eski": "Eski ish tushumi"}
+_YI_ACTIVE_KIND: dict[int, str] = {}
+_YI_DRAFTS: dict[tuple[int, str], dict] = {}
 
 _YI_FIELDS = {
     "mijoz_tel": ("📱 Mijoz telefon raqami", "📱 <b>Mijoz telefon raqamini</b> kiriting (masalan: <code>+998901234567</code>):", "text", 50),
@@ -563,10 +567,16 @@ def _yi_new_draft() -> dict:
     }
 
 
-def _yi_draft(uid: int) -> dict:
-    if uid not in _YI_DRAFTS:
-        _YI_DRAFTS[uid] = _yi_new_draft()
-    return _YI_DRAFTS[uid]
+def _yi_kind(uid: int) -> str:
+    return _YI_ACTIVE_KIND.get(uid, "yangi")
+
+
+def _yi_draft(uid: int, kind: str | None = None) -> dict:
+    k = kind or _yi_kind(uid)
+    key = (uid, k)
+    if key not in _YI_DRAFTS:
+        _YI_DRAFTS[key] = _yi_new_draft()
+    return _YI_DRAFTS[key]
 
 
 def _yi_recalc(d: dict):
@@ -574,8 +584,10 @@ def _yi_recalc(d: dict):
     d["olchovchi_astatka"] = str(Decimal(str(d["olchovchi_summa"])) - Decimal(str(d["olchovchi_avans"])))
 
 
-def _yi_panel(uid: int) -> tuple[str, InlineKeyboardMarkup]:
-    d = _yi_draft(uid)
+def _yi_panel(uid: int, kind: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
+    k = kind or _yi_kind(uid)
+    title = _YI_KINDS[k]
+    d = _yi_draft(uid, k)
     _yi_recalc(d)
     kel = Decimal(d["kelishilgan_summa"])
     av = Decimal(d["avans_summa"])
@@ -584,7 +596,7 @@ def _yi_panel(uid: int) -> tuple[str, InlineKeyboardMarkup]:
     oa = Decimal(d["olchovchi_avans"])
     ast = Decimal(d["olchovchi_astatka"])
     text = (
-        "🆕 <b>Yangi ishdan tushum</b> — kerakli bandni tanlang:\n\n"
+        f"🆕 <b>{title}</b> — kerakli bandni tanlang:\n\n"
         f"📱 Telefon: <code>{html.escape(d['mijoz_tel'])}</code>\n"
         f"💰 Kelishilgan summa: <b>{money(kel)}</b>\n"
         f"💵 Avans summasi: <b>{money(av)}</b>\n"
@@ -651,8 +663,9 @@ def _yi_olch_kb() -> InlineKeyboardMarkup:
 
 
 def _format_yangi_ish(r: dict) -> str:
+    turi = r.get("turi") or "Yangi ishdan tushum"
     return (
-        f"🆕 <b>Yangi ish #{r['id']}</b> ({r['created_at'][:16]})\n\n"
+        f"🆕 <b>{html.escape(turi)} #{r['id']}</b> ({r['created_at'][:16]})\n\n"
         f"👤 Mijoz: <b>{html.escape(r['mijoz_fio'])}</b>\n"
         f"📱 Telefon: <code>{html.escape(r['mijoz_tel'])}</code>\n"
         f"📍 Adres / arentir: {html.escape(r['adres_arentir'])}\n\n"
@@ -724,8 +737,10 @@ async def yi_info(cb: CallbackQuery):
 @router.callback_query(F.data == "yi:reset")
 async def yi_reset(cb: CallbackQuery, state: FSMContext):
     await state.clear()
-    _YI_DRAFTS[cb.from_user.id] = _yi_new_draft()
-    text, kb = _yi_panel(cb.from_user.id)
+    uid = cb.from_user.id
+    kind = _yi_kind(uid)
+    _YI_DRAFTS[(uid, kind)] = _yi_new_draft()
+    text, kb = _yi_panel(uid, kind)
     await cb.message.edit_text(text, reply_markup=kb)
     await cb.answer("Tozalandi")
 
@@ -733,7 +748,9 @@ async def yi_reset(cb: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data == "yi:save")
 async def yi_save(cb: CallbackQuery, state: FSMContext):
     uid = cb.from_user.id
-    d = _yi_draft(uid)
+    kind = _yi_kind(uid)
+    turi = _YI_KINDS[kind]
+    d = _yi_draft(uid, kind)
     _yi_recalc(d)
     has_data = any(
         d[k] not in ("-", "0", "Belgilanmagan")
@@ -751,18 +768,18 @@ async def yi_save(cb: CallbackQuery, state: FSMContext):
 
     await state.clear()
     now = now_str()
-    job_id = db.add_yangi_ish(uid, d, now)
+    job_id = db.add_yangi_ish(uid, d, now, turi=turi)
 
     avans = Decimal(d["avans_summa"])
     if avans > 0:
-        db.add_transaction(uid, "kirim", avans, "Yangi ishdan tushum", f"{d['mijoz_fio']} ({d['mijoz_tel']})"[:200], now)
+        db.add_transaction(uid, "kirim", avans, turi, f"{d['mijoz_fio']} ({d['mijoz_tel']})"[:200], now)
 
     olch_avans = Decimal(d["olchovchi_avans"])
     if olch_avans > 0:
         olch_cat = d["olchovchi"] if d["olchovchi"] != "-" else "O'lchovchi"
         db.add_transaction(uid, "chiqim", olch_avans, olch_cat, f"{d['mijoz_fio']} ({d['adres_arentir']})"[:200], now)
 
-    _YI_DRAFTS[uid] = _yi_new_draft()
+    _YI_DRAFTS[(uid, kind)] = _yi_new_draft()
     saved = db.get_yangi_ish(uid, job_id)
     kirim, chiqim = db.balance(uid)
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -781,13 +798,15 @@ async def yi_save(cb: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data == "yi:list")
 async def yi_list(cb: CallbackQuery, state: FSMContext):
     await state.clear()
-    rows = db.recent_yangi_ish(cb.from_user.id, 10)
+    uid = cb.from_user.id
+    turi = _YI_KINDS[_yi_kind(uid)]
+    rows = db.recent_yangi_ish(uid, 10, turi=turi)
     back_kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Ortga", callback_data="yi:menu")]])
     if not rows:
-        await cb.message.edit_text("🆕 <b>Saqlangan ishlar</b>\n\nHali yangi ish kiritilmagan.", reply_markup=back_kb)
+        await cb.message.edit_text(f"🆕 <b>{turi} — saqlangan ishlar</b>\n\nHali ish kiritilmagan.", reply_markup=back_kb)
         await cb.answer()
         return
-    lines = ["🆕 <b>Oxirgi yangi ishlar:</b>", ""]
+    lines = [f"🆕 <b>{turi} — oxirgi ishlar:</b>", ""]
     btns = []
     for r in rows:
         lines.append(
@@ -1227,6 +1246,51 @@ def _write_tx_sheet(ws, tx_rows, total_label: str, hdr_font: Font, hdr_fill: Pat
     _auto_width(ws)
 
 
+def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: PatternFill):
+    ws = wb.create_sheet(title)
+    ws.append([
+        "ID", "Sana", "Mijoz FIO", "Telefon", "Adres / Arentir",
+        "Kelishilgan summa", "Mijoz avans", "Mijoz qoldiq",
+        "Chizuvchi", "O'lchovchi",
+        "O'lchovchi summa", "O'lchovchi avans", "O'lchovchi astatka",
+        "Ish kimdan",
+    ])
+    for cell in ws[1]:
+        cell.font = hdr_font
+        cell.fill = hdr_fill
+    money_cols = (6, 7, 8, 11, 12, 13)
+    totals = [Decimal(0)] * 6
+    money_keys = (
+        "kelishilgan_summa", "avans_summa", "mijoz_qoldiq",
+        "olchovchi_summa", "olchovchi_avans", "olchovchi_astatka",
+    )
+    for r in ish_rows:
+        ws.append([
+            r["id"], r["created_at"], r["mijoz_fio"], r["mijoz_tel"], r["adres_arentir"],
+            _excel_num(r["kelishilgan_summa"]), _excel_num(r["avans_summa"]), _excel_num(r["mijoz_qoldiq"]),
+            r["chizuvchi"], r["olchovchi"],
+            _excel_num(r["olchovchi_summa"]), _excel_num(r["olchovchi_avans"]), _excel_num(r["olchovchi_astatka"]),
+            r["ish_beruvchi"],
+        ])
+        for idx, key in enumerate(money_keys):
+            totals[idx] += r[key]
+            ws.cell(row=ws.max_row, column=money_cols[idx]).number_format = "#,##0"
+    ws.append([])
+    ws.append([
+        "", "", "", "", "Jami",
+        _excel_num(totals[0]), _excel_num(totals[1]), _excel_num(totals[2]),
+        "", "",
+        _excel_num(totals[3]), _excel_num(totals[4]), _excel_num(totals[5]),
+        "",
+    ])
+    ws.cell(row=ws.max_row, column=5).font = hdr_font
+    for col_idx in money_cols:
+        c = ws.cell(row=ws.max_row, column=col_idx)
+        c.font = hdr_font
+        c.number_format = "#,##0"
+    _auto_width(ws)
+
+
 def build_excel(rows, archive_rows=None, asosiy_rows=None, yangi_ish_rows=None) -> bytes:
     wb = Workbook()
     hdr_font = Font(bold=True)
@@ -1282,48 +1346,12 @@ def build_excel(rows, archive_rows=None, asosiy_rows=None, yangi_ish_rows=None) 
         _auto_width(ws_as)
 
     if yangi_ish_rows:
-        ws_yi = wb.create_sheet("Yangi ishlar")
-        ws_yi.append([
-            "ID", "Sana", "Mijoz FIO", "Telefon", "Adres / Arentir",
-            "Kelishilgan summa", "Mijoz avans", "Mijoz qoldiq",
-            "Chizuvchi", "O'lchovchi",
-            "O'lchovchi summa", "O'lchovchi avans", "O'lchovchi astatka",
-            "Ish kimdan",
-        ])
-        for cell in ws_yi[1]:
-            cell.font = hdr_font
-            cell.fill = hdr_fill
-        money_cols = (6, 7, 8, 11, 12, 13)
-        totals = [Decimal(0)] * 6
-        money_keys = (
-            "kelishilgan_summa", "avans_summa", "mijoz_qoldiq",
-            "olchovchi_summa", "olchovchi_avans", "olchovchi_astatka",
-        )
-        for r in yangi_ish_rows:
-            ws_yi.append([
-                r["id"], r["created_at"], r["mijoz_fio"], r["mijoz_tel"], r["adres_arentir"],
-                _excel_num(r["kelishilgan_summa"]), _excel_num(r["avans_summa"]), _excel_num(r["mijoz_qoldiq"]),
-                r["chizuvchi"], r["olchovchi"],
-                _excel_num(r["olchovchi_summa"]), _excel_num(r["olchovchi_avans"]), _excel_num(r["olchovchi_astatka"]),
-                r["ish_beruvchi"],
-            ])
-            for idx, key in enumerate(money_keys):
-                totals[idx] += r[key]
-                ws_yi.cell(row=ws_yi.max_row, column=money_cols[idx]).number_format = "#,##0"
-        ws_yi.append([])
-        ws_yi.append([
-            "", "", "", "", "Jami",
-            _excel_num(totals[0]), _excel_num(totals[1]), _excel_num(totals[2]),
-            "", "",
-            _excel_num(totals[3]), _excel_num(totals[4]), _excel_num(totals[5]),
-            "",
-        ])
-        ws_yi.cell(row=ws_yi.max_row, column=5).font = hdr_font
-        for col_idx in money_cols:
-            c = ws_yi.cell(row=ws_yi.max_row, column=col_idx)
-            c.font = hdr_font
-            c.number_format = "#,##0"
-        _auto_width(ws_yi)
+        yangi = [r for r in yangi_ish_rows if (r.get("turi") or "Yangi ishdan tushum") != "Eski ish tushumi"]
+        eski = [r for r in yangi_ish_rows if r.get("turi") == "Eski ish tushumi"]
+        if yangi:
+            _write_ishlar_sheet(wb, "Yangi ishlar", yangi, hdr_font, hdr_fill)
+        if eski:
+            _write_ishlar_sheet(wb, "Eski ishlar", eski, hdr_font, hdr_fill)
 
     buf = io.BytesIO()
     wb.save(buf)
