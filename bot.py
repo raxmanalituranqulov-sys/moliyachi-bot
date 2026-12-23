@@ -66,8 +66,10 @@ OLCHOVCHILAR_CATS = [
     "Anvarov Akrom",
 ]
 _OLD_OLCH_SET = {"O'lchovchi 1 Nodir aka", "O'lchovchi 2 Azamat aka", "O'lchovchi 3 Akrom aka"}
+# Eski nom bilan saqlangan yozuvlar jamlanmadan tushib qolmasligi uchun
+_RENAMED_CATS = {"Asosiy chizuvchi 1 Avazov Samandar": "Chizuvchi 1 Avazov Samandar"}
 CHIZUVCHILAR_CATS = [
-    "Asosiy chizuvchi 1 Avazov Samandar",
+    "Chizuvchi 1 Avazov Samandar",
     "Chizuvchi 2 Ergashev Azamatjon",
     "Chizuvchi 3 Gofurjonov Azizjon",
     "Chizuvchi 4 Ismatov Shohrux",
@@ -992,6 +994,7 @@ def _summarize_rows(rows):
     }
     for r in rows:
         amt, t, cat = r["amount"], r["type"], r["category"]
+        cat = _RENAMED_CATS.get(cat, cat)
         if t == "kirim":
             s["tushum"] += amt
             s["tushum_cnt"] += 1
