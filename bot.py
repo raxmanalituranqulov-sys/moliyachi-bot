@@ -427,7 +427,7 @@ async def pick_category(cb: CallbackQuery, state: FSMContext):
     else:
         cats = cats_for(data["tx_type"])
     category = cats[int(idx)]
-    if prefix == "cat" and data.get("tx_type") == "kirim" and category == "Yangi ish tushumi":
+    if prefix == "cat" and data.get("tx_type") == "kirim" and category == "Yangi ishdan tushum":
         await state.clear()
         text, kb = _yi_panel(cb.from_user.id)
         await cb.message.edit_text(text, reply_markup=kb)
@@ -584,7 +584,7 @@ def _yi_panel(uid: int) -> tuple[str, InlineKeyboardMarkup]:
     oa = Decimal(d["olchovchi_avans"])
     ast = Decimal(d["olchovchi_astatka"])
     text = (
-        "🆕 <b>Yangi ish tushumi</b> — kerakli bandni tanlang:\n\n"
+        "🆕 <b>Yangi ishdan tushum</b> — kerakli bandni tanlang:\n\n"
         f"📱 Telefon: <code>{html.escape(d['mijoz_tel'])}</code>\n"
         f"💰 Kelishilgan summa: <b>{money(kel)}</b>\n"
         f"💵 Avans summasi: <b>{money(av)}</b>\n"
@@ -755,7 +755,7 @@ async def yi_save(cb: CallbackQuery, state: FSMContext):
 
     avans = Decimal(d["avans_summa"])
     if avans > 0:
-        db.add_transaction(uid, "kirim", avans, "Yangi ish tushumi", f"{d['mijoz_fio']} ({d['mijoz_tel']})"[:200], now)
+        db.add_transaction(uid, "kirim", avans, "Yangi ishdan tushum", f"{d['mijoz_fio']} ({d['mijoz_tel']})"[:200], now)
 
     olch_avans = Decimal(d["olchovchi_avans"])
     if olch_avans > 0:
