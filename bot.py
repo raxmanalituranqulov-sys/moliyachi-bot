@@ -61,6 +61,8 @@ CHIQIM_CATS = [
     "Xona arendasi",
     "Kommunal to'lovlar",
 ]
+# Chiqim turi ichidagi bo'limlar; tanlangani izoh boshiga yoziladi
+SUB_CATS = {"Kadastr harajatlari": ["Yangiyo'l shahar hokimiyati", "Boshqa"]}
 OLCHOVCHILAR_CATS = [
     "Turankulov Ermaxan",
     "Normirzayev Nodirbek",
@@ -430,6 +432,21 @@ async def start_worker_chiqim(msg: Message, state: FSMContext):
     await msg.answer(title, reply_markup=kb)
 
 
+@router.callback_query(AddTx.category, F.data.startswith("sub:"))
+async def pick_sub(cb: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    category = data["category"]
+    sub = SUB_CATS[category][int(cb.data.split(":")[1])]
+    await state.update_data(sub=sub)
+    await state.set_state(AddTx.amount)
+    await cb.message.edit_text(
+        f"Bo'lim: <b>{html.escape(category)} → {html.escape(sub)}</b>\n\n"
+        "Summani kiriting (masalan: <code>150000</code>, <code>150k</code>, <code>1.2mln</code>):",
+        reply_markup=AMOUNT_KB,
+    )
+    await cb.answer()
+
+
 @router.callback_query(AddTx.category, F.data.startswith(("cat:", "olch:", "chiz:")))
 async def pick_category(cb: CallbackQuery, state: FSMContext):
     data = await state.get_data()
@@ -449,7 +466,14 @@ async def pick_category(cb: CallbackQuery, state: FSMContext):
         await cb.message.edit_text(text, reply_markup=kb)
         await cb.answer()
         return
-    await state.update_data(category=category)
+    await state.update_data(category=category, sub=None)
+    if data.get("tx_type") == "chiqim" and category in SUB_CATS:
+        rows = [[InlineKeyboardButton(text=c, callback_data=f"sub:{i}")] for i, c in enumerate(SUB_CATS[category])]
+        rows.append([InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:cats")])
+        await cb.message.edit_text(f"<b>{html.escape(category)}</b> — bo'limni tanlang:",
+                                   reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        await cb.answer()
+        return
     await state.set_state(AddTx.amount)
     await cb.message.edit_text(
         f"Bo'lim: <b>{html.escape(category)}</b>\n\n"
@@ -1236,6 +1260,8 @@ async def enter_amount(msg: Message, state: FSMContext):
 
 async def finish_add(user_id: int, state: FSMContext, note):
     data = await state.get_data()
+    if data.get("sub"):
+        note = f"{data['sub']} — {note}" if note else data["sub"]
     await state.clear()
     return save_tx(user_id, data["tx_type"], data["amount"], data["category"], note)
 
