@@ -120,6 +120,24 @@ def init_db():
             created_at  TEXT NOT NULL
         )""",
         "CREATE INDEX IF NOT EXISTS idx_asosiy_user ON asosiy_entries (user_id, id)",
+        f"""CREATE TABLE IF NOT EXISTS yangi_ishlar (
+            id                  {id_col},
+            user_id             BIGINT NOT NULL,
+            mijoz_tel           TEXT NOT NULL,
+            kelishilgan_summa   {money} NOT NULL,
+            avans_summa         {money} NOT NULL,
+            mijoz_qoldiq        {money} NOT NULL,
+            mijoz_fio           TEXT NOT NULL,
+            adres_arentir       TEXT NOT NULL,
+            chizuvchi           TEXT NOT NULL,
+            olchovchi           TEXT NOT NULL,
+            olchovchi_summa     {money} NOT NULL,
+            olchovchi_avans     {money} NOT NULL,
+            olchovchi_astatka   {money} NOT NULL,
+            ish_beruvchi        TEXT NOT NULL,
+            created_at          TEXT NOT NULL
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_yangi_ish_user ON yangi_ishlar (user_id, id)",
     ]
     with connect() as c:
         for s in statements:
@@ -271,3 +289,68 @@ def all_asosiy(user_id: int):
         "SELECT * FROM asosiy_entries WHERE user_id = ? ORDER BY id",
         (user_id,),
     )
+
+
+# ---------- Yangi ish bo'limi ----------
+
+_YANGI_ISH_MONEY = (
+    "kelishilgan_summa", "avans_summa", "mijoz_qoldiq",
+    "olchovchi_summa", "olchovchi_avans", "olchovchi_astatka",
+)
+
+
+def _norm_yangi_ish(r):
+    d = dict(r)
+    for k in _YANGI_ISH_MONEY:
+        d[k] = _to_dec(d[k])
+    return d
+
+
+def _db_num(v):
+    d = _to_dec(v)
+    return d if PG else str(d)
+
+
+def add_yangi_ish(user_id: int, data: dict, created_at: str) -> int:
+    row = _one(
+        "INSERT INTO yangi_ishlar ("
+        "user_id, mijoz_tel, kelishilgan_summa, avans_summa, mijoz_qoldiq, "
+        "mijoz_fio, adres_arentir, chizuvchi, olchovchi, "
+        "olchovchi_summa, olchovchi_avans, olchovchi_astatka, ish_beruvchi, created_at"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        (
+            user_id,
+            data["mijoz_tel"],
+            _db_num(data["kelishilgan_summa"]),
+            _db_num(data["avans_summa"]),
+            _db_num(data["mijoz_qoldiq"]),
+            data["mijoz_fio"],
+            data["adres_arentir"],
+            data["chizuvchi"],
+            data["olchovchi"],
+            _db_num(data["olchovchi_summa"]),
+            _db_num(data["olchovchi_avans"]),
+            _db_num(data["olchovchi_astatka"]),
+            data["ish_beruvchi"],
+            created_at,
+        ),
+    )
+    return row["id"]
+
+
+def recent_yangi_ish(user_id: int, limit: int = 10):
+    rows = _all(
+        "SELECT * FROM yangi_ishlar WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+        (user_id, limit),
+    )
+    return [_norm_yangi_ish(r) for r in rows]
+
+
+def get_yangi_ish(user_id: int, job_id: int):
+    row = _one("SELECT * FROM yangi_ishlar WHERE id = ? AND user_id = ?", (job_id, user_id))
+    return _norm_yangi_ish(row) if row else None
+
+
+def all_yangi_ish(user_id: int):
+    rows = _all("SELECT * FROM yangi_ishlar WHERE user_id = ? ORDER BY id", (user_id,))
+    return [_norm_yangi_ish(r) for r in rows]

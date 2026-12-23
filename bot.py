@@ -17,7 +17,7 @@ from openpyxl.styles import Font, PatternFill
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 from aiogram.client.default import DefaultBotProperties
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
@@ -59,10 +59,12 @@ CHIQIM_CATS = [
     "Oylik ish haqi qolgan qismi",
 ]
 OLCHOVCHILAR_CATS = [
-    "O'lchovchi 1 Nodir aka",
-    "O'lchovchi 2 Azamat aka",
-    "O'lchovchi 3 Akrom aka",
+    "Turankulov Ermaxan",
+    "Normirzayev Nodirbek",
+    "Ergashev Azamatjon",
+    "Anvarov Akrom",
 ]
+_OLD_OLCH_SET = {"O'lchovchi 1 Nodir aka", "O'lchovchi 2 Azamat aka", "O'lchovchi 3 Akrom aka"}
 CHIZUVCHILAR_CATS = [
     "Asosiy chizuvchi 1 Avazov Samandar",
     "Chizuvchi 2 Ergashev Azamatjon",
@@ -82,6 +84,7 @@ OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
 BTN_KIRIM = "➕ Kirim"
 BTN_CHIQIM = "🔴 Chiqim"
 BTN_ASOSIY = "📋 Asosiy"
+BTN_YANGI_ISH = "🆕 Yangi ish"
 BTN_HISOB = "📊 Hisob"
 BTN_OLCHOVCHILAR = "📏 O'lchovchilar"
 BTN_CHIZUVCHILAR = "✏️ Chizuvchilar"
@@ -94,18 +97,19 @@ BTN_EXCEL = "📥 Excel yuklash"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
-        [KeyboardButton(text=BTN_ASOSIY), KeyboardButton(text=BTN_HISOB)],
+        [KeyboardButton(text=BTN_ASOSIY), KeyboardButton(text=BTN_YANGI_ISH)],
         [KeyboardButton(text=BTN_TUSHUM), KeyboardButton(text=BTN_CHIQIM)],
         [KeyboardButton(text=BTN_OLCHOVCHILAR), KeyboardButton(text=BTN_CHIZUVCHILAR)],
-        [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
-        [KeyboardButton(text=BTN_ARXIV), KeyboardButton(text=BTN_EXCEL)],
+        [KeyboardButton(text=BTN_HISOB), KeyboardButton(text=BTN_BALANS)],
+        [KeyboardButton(text=BTN_HISOBOT), KeyboardButton(text=BTN_ARXIV)],
+        [KeyboardButton(text=BTN_EXCEL)],
     ],
     resize_keyboard=True,
 )
 
 MENU_BUTTONS = {
-    BTN_ASOSIY, BTN_HISOB, BTN_OLCHOVCHILAR, BTN_CHIZUVCHILAR, BTN_TUSHUM, BTN_CHIQIM,
-    BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL,
+    BTN_ASOSIY, BTN_YANGI_ISH, BTN_HISOB, BTN_OLCHOVCHILAR, BTN_CHIZUVCHILAR,
+    BTN_TUSHUM, BTN_CHIQIM, BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL,
 }
 
 router = Router()
@@ -120,6 +124,19 @@ class AddTx(StatesGroup):
 class AsosiyState(StatesGroup):
     sana = State()
     ish = State()
+
+
+class YangiIshState(StatesGroup):
+    mijoz_tel = State()
+    kelishilgan_summa = State()
+    avans_summa = State()
+    mijoz_fio = State()
+    adres_arentir = State()
+    chizuvchi = State()
+    olchovchi = State()
+    olchovchi_summa = State()
+    olchovchi_avans = State()
+    ish_beruvchi = State()
 
 
 # ---------- Yordamchi funksiyalar ----------
@@ -160,7 +177,7 @@ _AMOUNT_SUFFIXES = (
 )
 
 
-def parse_amount(text: str):
+def parse_amount(text: str, allow_zero: bool = False):
     """'50000', '50 000', '50k', '50 ming', '1.5mln', '2mlrd', '1trln' kabi yozuvlarni tushunadi."""
     t = re.sub(r"\s+", "", (text or "").lower())
     t = t.replace("’", "'").replace("‘", "'").replace("`", "'").replace(",", "")
@@ -179,7 +196,7 @@ def parse_amount(text: str):
             value = Decimal(t) * mult
     except (InvalidOperation, ValueError):
         return None
-    if not value.is_finite() or value <= 0:
+    if not value.is_finite() or value < 0 or (value == 0 and not allow_zero):
         return None
     return value
 
@@ -512,10 +529,185 @@ async def asosiy_save_today(cb: CallbackQuery, state: FSMContext):
     await cb.answer()
 
 
-@router.message(AddTx.amount, F.text.in_(MENU_BUTTONS))
-@router.message(AddTx.note, F.text.in_(MENU_BUTTONS))
-@router.message(AsosiyState.sana, F.text.in_(MENU_BUTTONS))
-@router.message(AsosiyState.ish, F.text.in_(MENU_BUTTONS))
+YANGI_ISH_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [InlineKeyboardButton(text="➕ Yangi ish kiritish", callback_data="yi:new")],
+    [InlineKeyboardButton(text="📋 Ishlar ro'yxati", callback_data="yi:list")],
+    [InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:menu")],
+])
+
+
+def _yi_kb(back_cb: str, zero_cb: str | None = None) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(text="0️⃣ 0 so'm", callback_data=zero_cb)]] if zero_cb else []
+    rows.append([InlineKeyboardButton(text="⬅️ Ortga", callback_data=back_cb)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _yi_chiz_kb() -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(text=c, callback_data=f"yi:chiz:{i}")] for i, c in enumerate(CHIZUVCHILAR_CATS)]
+    rows.append([InlineKeyboardButton(text="⏭ Hali belgilanmagan", callback_data="yi:chiz:none")])
+    rows.append([InlineKeyboardButton(text="⬅️ Ortga", callback_data="yi:back:adres")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _yi_olch_kb() -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(text=c, callback_data=f"yi:olch:{i}")] for i, c in enumerate(OLCHOVCHILAR_CATS)]
+    rows.append([InlineKeyboardButton(text="⬅️ Ortga", callback_data="yi:back:chiz")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _yi_step_ui(step: str, data: dict):
+    if step == "tel":
+        return (
+            YangiIshState.mijoz_tel,
+            "1/10. 📱 <b>Mijoz telefon raqamini</b> kiriting (masalan: <code>+998901234567</code>):",
+            _yi_kb("yi:menu"),
+        )
+    if step == "kelishilgan":
+        return (
+            YangiIshState.kelishilgan_summa,
+            "2/10. 💰 <b>Umumiy kelishilgan summani</b> kiriting (masalan: <code>5mln</code>, <code>5000000</code>):",
+            _yi_kb("yi:back:tel"),
+        )
+    if step == "avans":
+        return (
+            YangiIshState.avans_summa,
+            "3/10. 💵 <b>Avans summasini</b> kiriting (avans bo'lmasa <code>0 so'm</code> tugmasini bosing):",
+            _yi_kb("yi:back:kelishilgan", "yi:zero:avans"),
+        )
+    if step == "fio":
+        qoldiq = Decimal(str(data["mijoz_qoldiq"]))
+        return (
+            YangiIshState.mijoz_fio,
+            f"📊 Mijoz qoldig'i: <b>{money(qoldiq)}</b>\n\n"
+            "4/10. 👤 <b>Mijoz ism familiyasini</b> kiriting:",
+            _yi_kb("yi:back:avans"),
+        )
+    if step == "adres":
+        return (
+            YangiIshState.adres_arentir,
+            "5/10. 📍 <b>Adres va arentirni</b> kiriting:",
+            _yi_kb("yi:back:fio"),
+        )
+    if step == "chiz":
+        return (
+            YangiIshState.chizuvchi,
+            "6/10. ✏️ <b>Kim chizganligini</b> tanlang (yoki ismini yozing):",
+            _yi_chiz_kb(),
+        )
+    if step == "olch":
+        return (
+            YangiIshState.olchovchi,
+            "7/10. 📏 <b>O'lchovchini</b> tanlang:",
+            _yi_olch_kb(),
+        )
+    if step == "olch_summa":
+        return (
+            YangiIshState.olchovchi_summa,
+            f"O'lchovchi: <b>{html.escape(data['olchovchi'])}</b>\n\n"
+            "8/10. 📏 <b>O'lchovchi umumiy summasini</b> kiriting:",
+            _yi_kb("yi:back:olch", "yi:zero:olch_summa"),
+        )
+    if step == "olch_avans":
+        return (
+            YangiIshState.olchovchi_avans,
+            "9/10. 💸 <b>O'lchovchiga berilgan avans summasini</b> kiriting:",
+            _yi_kb("yi:back:olch_summa", "yi:zero:olch_avans"),
+        )
+    astatka = Decimal(str(data["olchovchi_astatka"]))
+    return (
+        YangiIshState.ish_beruvchi,
+        f"📊 O'lchovchi astatkasi: <b>{money(astatka)}</b>\n\n"
+        "10/10. 🤝 <b>Ish kim tomonidan berilganligini</b> kiriting:",
+        _yi_kb("yi:back:olch_avans"),
+    )
+
+
+def _format_yangi_ish(r: dict) -> str:
+    return (
+        f"🆕 <b>Yangi ish #{r['id']}</b> ({r['created_at'][:16]})\n\n"
+        f"👤 Mijoz: <b>{html.escape(r['mijoz_fio'])}</b>\n"
+        f"📱 Telefon: <code>{html.escape(r['mijoz_tel'])}</code>\n"
+        f"📍 Adres / arentir: {html.escape(r['adres_arentir'])}\n\n"
+        f"💰 Kelishilgan summa: <b>{money(r['kelishilgan_summa'])}</b>\n"
+        f"💵 Mijoz avans: <b>{money(r['avans_summa'])}</b>\n"
+        f"📌 Mijoz qoldiq: <b>{money(r['mijoz_qoldiq'])}</b>\n\n"
+        f"✏️ Chizuvchi: {html.escape(r['chizuvchi'])}\n"
+        f"📏 O'lchovchi: {html.escape(r['olchovchi'])}\n"
+        f"📏 O'lchovchi summa: <b>{money(r['olchovchi_summa'])}</b>\n"
+        f"💸 O'lchovchi avans: <b>{money(r['olchovchi_avans'])}</b>\n"
+        f"📌 O'lchovchi astatka: <b>{money(r['olchovchi_astatka'])}</b>\n\n"
+        f"🤝 Ish kimdan: <b>{html.escape(r['ish_beruvchi'])}</b>"
+    )
+
+
+@router.message(F.text == BTN_YANGI_ISH)
+async def show_yangi_ish(msg: Message, state: FSMContext):
+    await state.clear()
+    await msg.answer("🆕 <b>Yangi ish bo'limi</b>\n\nKerakli bandni tanlang:", reply_markup=YANGI_ISH_KB)
+
+
+@router.callback_query(F.data == "yi:menu")
+async def yi_menu(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await cb.message.edit_text("🆕 <b>Yangi ish bo'limi</b>\n\nKerakli bandni tanlang:", reply_markup=YANGI_ISH_KB)
+    await cb.answer()
+
+
+@router.callback_query(F.data == "yi:new")
+async def yi_start(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    st, text, kb = _yi_step_ui("tel", {})
+    await state.set_state(st)
+    await cb.message.edit_text(text, reply_markup=kb)
+    await cb.answer()
+
+
+@router.callback_query(F.data == "yi:list")
+async def yi_list(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    rows = db.recent_yangi_ish(cb.from_user.id, 10)
+    back_kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Ortga", callback_data="yi:menu")]])
+    if not rows:
+        await cb.message.edit_text("🆕 <b>Ishlar ro'yxati</b>\n\nHali yangi ish kiritilmagan.", reply_markup=back_kb)
+        await cb.answer()
+        return
+    lines = ["🆕 <b>Oxirgi yangi ishlar:</b>", ""]
+    btns = []
+    for r in rows:
+        lines.append(
+            f"• <b>#{r['id']}</b> {html.escape(r['mijoz_fio'])} ({html.escape(r['mijoz_tel'])})\n"
+            f"   Kelishilgan: {money(r['kelishilgan_summa'])} | Qoldiq: <b>{money(r['mijoz_qoldiq'])}</b>\n"
+            f"   O'lchovchi: {html.escape(r['olchovchi'])} (astatka: {money(r['olchovchi_astatka'])})"
+        )
+        btns.append([InlineKeyboardButton(text=f"📄 #{r['id']} — {r['mijoz_fio'][:22]}", callback_data=f"yi:view:{r['id']}")])
+    btns.append([InlineKeyboardButton(text="⬅️ Ortga", callback_data="yi:menu")])
+    await cb.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=btns))
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("yi:view:"))
+async def yi_view(cb: CallbackQuery):
+    job_id = int(cb.data.split(":")[2])
+    r = db.get_yangi_ish(cb.from_user.id, job_id)
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Ortga", callback_data="yi:list")]])
+    if not r:
+        await cb.answer("Topilmadi", show_alert=True)
+        return
+    await cb.message.edit_text(_format_yangi_ish(r), reply_markup=kb)
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("yi:back:"))
+async def yi_back(cb: CallbackQuery, state: FSMContext):
+    step = cb.data.split(":")[2]
+    data = await state.get_data()
+    st, text, kb = _yi_step_ui(step, data)
+    await state.set_state(st)
+    await cb.message.edit_text(text, reply_markup=kb)
+    await cb.answer()
+
+
+@router.message(StateFilter(AddTx, AsosiyState, YangiIshState), F.text.in_(MENU_BUTTONS))
 async def interrupted(msg: Message, state: FSMContext):
     await state.clear()
     await msg.answer("Kiritish bekor qilindi. Tugmani qaytadan bosing.", reply_markup=MENU)
@@ -546,6 +738,224 @@ async def asosiy_enter_ish(msg: Message, state: FSMContext):
     await msg.answer(
         f"✅ <b>Ish nomi / izoh saqlandi</b> (#{entry_id}): <b>{html.escape(val)}</b>",
         reply_markup=ASOSIY_KB,
+    )
+
+
+@router.message(YangiIshState.mijoz_tel)
+async def yi_tel(msg: Message, state: FSMContext):
+    val = (msg.text or "").strip()[:50]
+    if not val:
+        await msg.answer("⚠️ Mijoz telefon raqamini kiriting.", reply_markup=_yi_kb("yi:menu"))
+        return
+    await state.update_data(mijoz_tel=val)
+    data = await state.get_data()
+    st, text, kb = _yi_step_ui("kelishilgan", data)
+    await state.set_state(st)
+    await msg.answer(text, reply_markup=kb)
+
+
+@router.message(YangiIshState.kelishilgan_summa)
+async def yi_kelishilgan(msg: Message, state: FSMContext):
+    amt = parse_amount(msg.text or "")
+    if amt is None:
+        await msg.answer("⚠️ Umumiy kelishilgan summani to'g'ri kiriting.", reply_markup=_yi_kb("yi:back:tel"))
+        return
+    await state.update_data(kelishilgan_summa=str(amt))
+    data = await state.get_data()
+    st, text, kb = _yi_step_ui("avans", data)
+    await state.set_state(st)
+    await msg.answer(text, reply_markup=kb)
+
+
+async def _yi_apply_avans(state: FSMContext, amt: Decimal) -> tuple[str | None, dict]:
+    data = await state.get_data()
+    kel = Decimal(str(data["kelishilgan_summa"]))
+    if amt > kel:
+        return "⚠️ Avans umumiy kelishilgan summadan katta bo'lmasligi kerak.", data
+    await state.update_data(avans_summa=str(amt), mijoz_qoldiq=str(kel - amt))
+    return None, await state.get_data()
+
+
+@router.callback_query(YangiIshState.avans_summa, F.data == "yi:zero:avans")
+async def yi_avans_zero(cb: CallbackQuery, state: FSMContext):
+    _, data = await _yi_apply_avans(state, Decimal(0))
+    st, text, kb = _yi_step_ui("fio", data)
+    await state.set_state(st)
+    await cb.message.edit_text(text, reply_markup=kb)
+    await cb.answer()
+
+
+@router.message(YangiIshState.avans_summa)
+async def yi_avans(msg: Message, state: FSMContext):
+    amt = parse_amount(msg.text or "", allow_zero=True)
+    if amt is None:
+        await msg.answer("⚠️ Avans summasini to'g'ri kiriting (yoki <code>0</code>).", reply_markup=_yi_kb("yi:back:kelishilgan", "yi:zero:avans"))
+        return
+    err, data = await _yi_apply_avans(state, amt)
+    if err:
+        await msg.answer(err, reply_markup=_yi_kb("yi:back:kelishilgan", "yi:zero:avans"))
+        return
+    st, text, kb = _yi_step_ui("fio", data)
+    await state.set_state(st)
+    await msg.answer(text, reply_markup=kb)
+
+
+@router.message(YangiIshState.mijoz_fio)
+async def yi_fio(msg: Message, state: FSMContext):
+    val = (msg.text or "").strip()[:120]
+    if not val:
+        await msg.answer("⚠️ Mijoz ism familiyasini kiriting.", reply_markup=_yi_kb("yi:back:avans"))
+        return
+    await state.update_data(mijoz_fio=val)
+    st, text, kb = _yi_step_ui("adres", await state.get_data())
+    await state.set_state(st)
+    await msg.answer(text, reply_markup=kb)
+
+
+@router.message(YangiIshState.adres_arentir)
+async def yi_adres(msg: Message, state: FSMContext):
+    val = (msg.text or "").strip()[:200]
+    if not val:
+        await msg.answer("⚠️ Adres va arentirni kiriting.", reply_markup=_yi_kb("yi:back:fio"))
+        return
+    await state.update_data(adres_arentir=val)
+    st, text, kb = _yi_step_ui("chiz", await state.get_data())
+    await state.set_state(st)
+    await msg.answer(text, reply_markup=kb)
+
+
+@router.callback_query(YangiIshState.chizuvchi, F.data.startswith("yi:chiz:"))
+async def yi_chiz_cb(cb: CallbackQuery, state: FSMContext):
+    raw = cb.data.split(":")[2]
+    val = "Belgilanmagan" if raw == "none" else CHIZUVCHILAR_CATS[int(raw)]
+    await state.update_data(chizuvchi=val)
+    st, text, kb = _yi_step_ui("olch", await state.get_data())
+    await state.set_state(st)
+    await cb.message.edit_text(text, reply_markup=kb)
+    await cb.answer()
+
+
+@router.message(YangiIshState.chizuvchi)
+async def yi_chiz_text(msg: Message, state: FSMContext):
+    val = (msg.text or "").strip()[:120]
+    if not val:
+        await msg.answer("⚠️ Chizuvchini tanlang yoki ismini yozing.", reply_markup=_yi_chiz_kb())
+        return
+    await state.update_data(chizuvchi=val)
+    st, text, kb = _yi_step_ui("olch", await state.get_data())
+    await state.set_state(st)
+    await msg.answer(text, reply_markup=kb)
+
+
+@router.callback_query(YangiIshState.olchovchi, F.data.startswith("yi:olch:"))
+async def yi_olch_cb(cb: CallbackQuery, state: FSMContext):
+    val = OLCHOVCHILAR_CATS[int(cb.data.split(":")[2])]
+    await state.update_data(olchovchi=val)
+    st, text, kb = _yi_step_ui("olch_summa", await state.get_data())
+    await state.set_state(st)
+    await cb.message.edit_text(text, reply_markup=kb)
+    await cb.answer()
+
+
+@router.message(YangiIshState.olchovchi)
+async def yi_olch_text(msg: Message, state: FSMContext):
+    val = (msg.text or "").strip()[:120]
+    if not val:
+        await msg.answer("⚠️ O'lchovchini tanlang yoki ismini yozing.", reply_markup=_yi_olch_kb())
+        return
+    await state.update_data(olchovchi=val)
+    st, text, kb = _yi_step_ui("olch_summa", await state.get_data())
+    await state.set_state(st)
+    await msg.answer(text, reply_markup=kb)
+
+
+async def _yi_set_olch_summa(state: FSMContext, amt: Decimal):
+    await state.update_data(olchovchi_summa=str(amt))
+    return await state.get_data()
+
+
+@router.callback_query(YangiIshState.olchovchi_summa, F.data == "yi:zero:olch_summa")
+async def yi_olch_summa_zero(cb: CallbackQuery, state: FSMContext):
+    data = await _yi_set_olch_summa(state, Decimal(0))
+    st, text, kb = _yi_step_ui("olch_avans", data)
+    await state.set_state(st)
+    await cb.message.edit_text(text, reply_markup=kb)
+    await cb.answer()
+
+
+@router.message(YangiIshState.olchovchi_summa)
+async def yi_olch_summa(msg: Message, state: FSMContext):
+    amt = parse_amount(msg.text or "", allow_zero=True)
+    if amt is None:
+        await msg.answer("⚠️ O'lchovchi summasini to'g'ri kiriting (yoki <code>0</code>).", reply_markup=_yi_kb("yi:back:olch", "yi:zero:olch_summa"))
+        return
+    data = await _yi_set_olch_summa(state, amt)
+    st, text, kb = _yi_step_ui("olch_avans", data)
+    await state.set_state(st)
+    await msg.answer(text, reply_markup=kb)
+
+
+async def _yi_apply_olch_avans(state: FSMContext, amt: Decimal) -> tuple[str | None, dict]:
+    data = await state.get_data()
+    total = Decimal(str(data["olchovchi_summa"]))
+    if amt > total:
+        return "⚠️ O'lchovchi avansi umumiy o'lchovchi summasidan katta bo'lmasligi kerak.", data
+    await state.update_data(olchovchi_avans=str(amt), olchovchi_astatka=str(total - amt))
+    return None, await state.get_data()
+
+
+@router.callback_query(YangiIshState.olchovchi_avans, F.data == "yi:zero:olch_avans")
+async def yi_olch_avans_zero(cb: CallbackQuery, state: FSMContext):
+    _, data = await _yi_apply_olch_avans(state, Decimal(0))
+    st, text, kb = _yi_step_ui("ish_beruvchi", data)
+    await state.set_state(st)
+    await cb.message.edit_text(text, reply_markup=kb)
+    await cb.answer()
+
+
+@router.message(YangiIshState.olchovchi_avans)
+async def yi_olch_avans(msg: Message, state: FSMContext):
+    amt = parse_amount(msg.text or "", allow_zero=True)
+    if amt is None:
+        await msg.answer("⚠️ O'lchovchi avansini to'g'ri kiriting (yoki <code>0</code>).", reply_markup=_yi_kb("yi:back:olch_summa", "yi:zero:olch_avans"))
+        return
+    err, data = await _yi_apply_olch_avans(state, amt)
+    if err:
+        await msg.answer(err, reply_markup=_yi_kb("yi:back:olch_summa", "yi:zero:olch_avans"))
+        return
+    st, text, kb = _yi_step_ui("ish_beruvchi", data)
+    await state.set_state(st)
+    await msg.answer(text, reply_markup=kb)
+
+
+@router.message(YangiIshState.ish_beruvchi)
+async def yi_finish(msg: Message, state: FSMContext):
+    val = (msg.text or "").strip()[:120]
+    if not val:
+        await msg.answer("⚠️ Ish kim tomonidan berilganligini kiriting.", reply_markup=_yi_kb("yi:back:olch_avans"))
+        return
+    data = await state.get_data()
+    data["ish_beruvchi"] = val
+    await state.clear()
+
+    now = now_str()
+    uid = msg.from_user.id
+    job_id = db.add_yangi_ish(uid, data, now)
+
+    avans = Decimal(str(data["avans_summa"]))
+    if avans > 0:
+        db.add_transaction(uid, "kirim", avans, "Yangi ish tushumi", f"{data['mijoz_fio']} ({data['mijoz_tel']})"[:200], now)
+
+    olch_avans = Decimal(str(data["olchovchi_avans"]))
+    if olch_avans > 0:
+        db.add_transaction(uid, "chiqim", olch_avans, data["olchovchi"], f"{data['mijoz_fio']} ({data['adres_arentir']})"[:200], now)
+
+    saved = db.get_yangi_ish(uid, job_id)
+    kirim, chiqim = db.balance(uid)
+    await msg.answer(
+        f"✅ <b>Saqlandi!</b>\n\n{_format_yangi_ish(saved)}\n\n"
+        f"💰 Joriy balans: <b>{money(kirim - chiqim)}</b>",
+        reply_markup=MENU,
     )
 
 
@@ -583,7 +993,7 @@ async def skip_note(cb: CallbackQuery, state: FSMContext):
 # ---------- Ko'rish ----------
 
 def _summarize_rows(rows):
-    olch_set, chiz_set = set(OLCHOVCHILAR_CATS), set(CHIZUVCHILAR_CATS)
+    olch_set, chiz_set = set(OLCHOVCHILAR_CATS) | _OLD_OLCH_SET, set(CHIZUVCHILAR_CATS)
     s = {
         "tushum": Decimal(0), "tushum_cnt": 0,
         "chiqim": Decimal(0), "chiqim_cnt": 0,
@@ -848,7 +1258,7 @@ def _write_tx_sheet(ws, tx_rows, total_label: str, hdr_font: Font, hdr_fill: Pat
     _auto_width(ws)
 
 
-def build_excel(rows, archive_rows=None, asosiy_rows=None) -> bytes:
+def build_excel(rows, archive_rows=None, asosiy_rows=None, yangi_ish_rows=None) -> bytes:
     wb = Workbook()
     hdr_font = Font(bold=True)
     hdr_fill = PatternFill("solid", fgColor="E8EEF5")
@@ -902,6 +1312,50 @@ def build_excel(rows, archive_rows=None, asosiy_rows=None) -> bytes:
             ws_as.append([r["id"], label, r["value"], r["created_at"]])
         _auto_width(ws_as)
 
+    if yangi_ish_rows:
+        ws_yi = wb.create_sheet("Yangi ishlar")
+        ws_yi.append([
+            "ID", "Sana", "Mijoz FIO", "Telefon", "Adres / Arentir",
+            "Kelishilgan summa", "Mijoz avans", "Mijoz qoldiq",
+            "Chizuvchi", "O'lchovchi",
+            "O'lchovchi summa", "O'lchovchi avans", "O'lchovchi astatka",
+            "Ish kimdan",
+        ])
+        for cell in ws_yi[1]:
+            cell.font = hdr_font
+            cell.fill = hdr_fill
+        money_cols = (6, 7, 8, 11, 12, 13)
+        totals = [Decimal(0)] * 6
+        money_keys = (
+            "kelishilgan_summa", "avans_summa", "mijoz_qoldiq",
+            "olchovchi_summa", "olchovchi_avans", "olchovchi_astatka",
+        )
+        for r in yangi_ish_rows:
+            ws_yi.append([
+                r["id"], r["created_at"], r["mijoz_fio"], r["mijoz_tel"], r["adres_arentir"],
+                _excel_num(r["kelishilgan_summa"]), _excel_num(r["avans_summa"]), _excel_num(r["mijoz_qoldiq"]),
+                r["chizuvchi"], r["olchovchi"],
+                _excel_num(r["olchovchi_summa"]), _excel_num(r["olchovchi_avans"]), _excel_num(r["olchovchi_astatka"]),
+                r["ish_beruvchi"],
+            ])
+            for idx, key in enumerate(money_keys):
+                totals[idx] += r[key]
+                ws_yi.cell(row=ws_yi.max_row, column=money_cols[idx]).number_format = "#,##0"
+        ws_yi.append([])
+        ws_yi.append([
+            "", "", "", "", "Jami",
+            _excel_num(totals[0]), _excel_num(totals[1]), _excel_num(totals[2]),
+            "", "",
+            _excel_num(totals[3]), _excel_num(totals[4]), _excel_num(totals[5]),
+            "",
+        ])
+        ws_yi.cell(row=ws_yi.max_row, column=5).font = hdr_font
+        for col_idx in money_cols:
+            c = ws_yi.cell(row=ws_yi.max_row, column=col_idx)
+            c.font = hdr_font
+            c.number_format = "#,##0"
+        _auto_width(ws_yi)
+
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -912,11 +1366,12 @@ def build_excel(rows, archive_rows=None, asosiy_rows=None) -> bytes:
 async def export_all_excel(msg: Message):
     rows = db.all_transactions(msg.from_user.id)
     asosiy_rows = db.all_asosiy(msg.from_user.id)
-    if not rows and not asosiy_rows:
+    yangi_ish_rows = db.all_yangi_ish(msg.from_user.id)
+    if not rows and not asosiy_rows and not yangi_ish_rows:
         await msg.answer("Hali hech qanday amal kiritilmagan.")
         return
     archive = db.monthly_archive(msg.from_user.id)
-    data = build_excel(rows, archive_rows=archive, asosiy_rows=asosiy_rows)
+    data = build_excel(rows, archive_rows=archive, asosiy_rows=asosiy_rows, yangi_ish_rows=yangi_ish_rows)
     fname = f"moliyachi_barcha_{datetime.now(TZ).strftime('%Y-%m-%d')}.xlsx"
     await msg.answer_document(
         BufferedInputFile(data, filename=fname),
@@ -930,11 +1385,12 @@ async def export_excel_cb(cb: CallbackQuery):
     if target == "all":
         rows = db.all_transactions(cb.from_user.id)
         asosiy_rows = db.all_asosiy(cb.from_user.id)
-        if not rows and not asosiy_rows:
+        yangi_ish_rows = db.all_yangi_ish(cb.from_user.id)
+        if not rows and not asosiy_rows and not yangi_ish_rows:
             await cb.answer("Hali ma'lumot yo'q", show_alert=True)
             return
         archive = db.monthly_archive(cb.from_user.id)
-        data = build_excel(rows, archive_rows=archive, asosiy_rows=asosiy_rows)
+        data = build_excel(rows, archive_rows=archive, asosiy_rows=asosiy_rows, yangi_ish_rows=yangi_ish_rows)
         fname = f"moliyachi_barcha_{datetime.now(TZ).strftime('%Y-%m-%d')}.xlsx"
         caption = f"📥 Barcha ma'lumotlar ({len(rows)} ta amal)"
     else:
