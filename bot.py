@@ -84,7 +84,6 @@ OYLAR = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",
 BTN_KIRIM = "➕ Kirim"
 BTN_CHIQIM = "🔴 Chiqim"
 BTN_ASOSIY = "📋 Asosiy"
-BTN_YANGI_ISH = "🆕 Yangi ish"
 BTN_HISOB = "📊 Hisob"
 BTN_OLCHOVCHILAR = "📏 O'lchovchilar"
 BTN_CHIZUVCHILAR = "✏️ Chizuvchilar"
@@ -97,18 +96,17 @@ BTN_EXCEL = "📥 Excel yuklash"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
-        [KeyboardButton(text=BTN_ASOSIY), KeyboardButton(text=BTN_YANGI_ISH)],
+        [KeyboardButton(text=BTN_ASOSIY), KeyboardButton(text=BTN_HISOB)],
         [KeyboardButton(text=BTN_TUSHUM), KeyboardButton(text=BTN_CHIQIM)],
         [KeyboardButton(text=BTN_OLCHOVCHILAR), KeyboardButton(text=BTN_CHIZUVCHILAR)],
-        [KeyboardButton(text=BTN_HISOB), KeyboardButton(text=BTN_BALANS)],
-        [KeyboardButton(text=BTN_HISOBOT), KeyboardButton(text=BTN_ARXIV)],
-        [KeyboardButton(text=BTN_EXCEL)],
+        [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
+        [KeyboardButton(text=BTN_ARXIV), KeyboardButton(text=BTN_EXCEL)],
     ],
     resize_keyboard=True,
 )
 
 MENU_BUTTONS = {
-    BTN_ASOSIY, BTN_YANGI_ISH, BTN_HISOB, BTN_OLCHOVCHILAR, BTN_CHIZUVCHILAR,
+    BTN_ASOSIY, BTN_HISOB, BTN_OLCHOVCHILAR, BTN_CHIZUVCHILAR,
     BTN_TUSHUM, BTN_CHIQIM, BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL,
 }
 
@@ -378,6 +376,12 @@ async def cb_back(cb: CallbackQuery, state: FSMContext):
     elif dest == "asosiy":
         await state.clear()
         await cb.message.edit_text("📋 <b>Asosiy bo'limi</b>\n\nKerakli bandni tanlang:", reply_markup=ASOSIY_KB)
+    elif dest == "tushum":
+        await state.clear()
+        await state.update_data(tx_type="kirim", group="tushum")
+        await state.set_state(AddTx.category)
+        title, kb = _cats_screen("tushum")
+        await cb.message.edit_text(title, reply_markup=kb)
     elif dest == "cats":
         data = await state.get_data()
         group = data.get("group") or ("tushum" if data.get("tx_type") == "kirim" else "chiqim")
@@ -430,6 +434,11 @@ async def pick_category(cb: CallbackQuery, state: FSMContext):
     else:
         cats = cats_for(data["tx_type"])
     category = cats[int(idx)]
+    if prefix == "cat" and data.get("tx_type") == "kirim" and category == "Yangi ish tushumi":
+        await state.clear()
+        await cb.message.edit_text("🆕 <b>Yangi ish tushumi</b>\n\nKerakli bandni tanlang:", reply_markup=YANGI_ISH_KB)
+        await cb.answer()
+        return
     await state.update_data(category=category)
     await state.set_state(AddTx.amount)
     await cb.message.edit_text(
@@ -532,7 +541,7 @@ async def asosiy_save_today(cb: CallbackQuery, state: FSMContext):
 YANGI_ISH_KB = InlineKeyboardMarkup(inline_keyboard=[
     [InlineKeyboardButton(text="➕ Yangi ish kiritish", callback_data="yi:new")],
     [InlineKeyboardButton(text="📋 Ishlar ro'yxati", callback_data="yi:list")],
-    [InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:menu")],
+    [InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:tushum")],
 ])
 
 
@@ -640,16 +649,10 @@ def _format_yangi_ish(r: dict) -> str:
     )
 
 
-@router.message(F.text == BTN_YANGI_ISH)
-async def show_yangi_ish(msg: Message, state: FSMContext):
-    await state.clear()
-    await msg.answer("🆕 <b>Yangi ish bo'limi</b>\n\nKerakli bandni tanlang:", reply_markup=YANGI_ISH_KB)
-
-
 @router.callback_query(F.data == "yi:menu")
 async def yi_menu(cb: CallbackQuery, state: FSMContext):
     await state.clear()
-    await cb.message.edit_text("🆕 <b>Yangi ish bo'limi</b>\n\nKerakli bandni tanlang:", reply_markup=YANGI_ISH_KB)
+    await cb.message.edit_text("🆕 <b>Yangi ish tushumi</b>\n\nKerakli bandni tanlang:", reply_markup=YANGI_ISH_KB)
     await cb.answer()
 
 
