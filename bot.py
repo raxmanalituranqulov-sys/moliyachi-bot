@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from aiohttp import web
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font, PatternFill
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
@@ -1218,6 +1219,16 @@ def _excel_num(v):
     return int(v) if v == int(v) else float(v)
 
 
+def _excel_clean(rows):
+    """Excel qabul qilmaydigan ko'rinmas belgilarni matndan olib tashlaydi."""
+    if rows is None:
+        return None
+    return [
+        {k: ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v for k, v in dict(r).items()}
+        for r in rows
+    ]
+
+
 def _auto_width(ws):
     for col in ws.columns:
         width = max((len(str(c.value or "")) for c in col), default=8)
@@ -1292,6 +1303,9 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
 
 
 def build_excel(rows, archive_rows=None, asosiy_rows=None, yangi_ish_rows=None) -> bytes:
+    rows = _excel_clean(rows)
+    asosiy_rows = _excel_clean(asosiy_rows)
+    yangi_ish_rows = _excel_clean(yangi_ish_rows)
     wb = Workbook()
     hdr_font = Font(bold=True)
     hdr_fill = PatternFill("solid", fgColor="E8EEF5")
@@ -1352,6 +1366,13 @@ def build_excel(rows, archive_rows=None, asosiy_rows=None, yangi_ish_rows=None) 
             _write_ishlar_sheet(wb, "Yangi ishlar", yangi, hdr_font, hdr_fill)
         if eski:
             _write_ishlar_sheet(wb, "Eski ishlar", eski, hdr_font, hdr_fill)
+
+    # "=" bilan boshlangan izoh formula emas, oddiy matn bo'lib qolsin
+    for ws in wb:
+        for line in ws.iter_rows():
+            for cell in line:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
 
     buf = io.BytesIO()
     wb.save(buf)
