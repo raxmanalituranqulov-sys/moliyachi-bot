@@ -60,9 +60,11 @@ CHIQIM_CATS = [
     "Oylik ish haqi qolgan qismi",
     "Xona arendasi",
     "Kommunal to'lovlar",
+    "Tuman kadastrchilari",
 ]
 # Chiqim turi ichidagi bo'limlar; tanlangani izoh boshiga yoziladi
-SUB_CATS = {"Kadastr harajatlari": ["Yangiyo'l shahar hokimiyati", "Yangiyo'l tuman hokimiyati", "Boshqa"]}
+SUB_CATS = {"Kadastr harajatlari": ["Yangiyo'l shahar hokimiyati", "Yangiyo'l tuman hokimiyati", "Boshqa"],
+            "Tuman kadastrchilari": ["Elyor", "Komil", "Alisher aka", "Alibek aka"]}
 OLCHOVCHILAR_CATS = [
     "Turankulov Ermaxan",
     "Normirzayev Nodirbek",
