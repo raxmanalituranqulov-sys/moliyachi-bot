@@ -600,6 +600,7 @@ def _yi_new_draft() -> dict:
         "ish_beruvchi": "-",
         "topshirish_sanasi": "-",
         "taksi_puli": "0",
+        "tasdiq": "-",
     }
 
 
@@ -646,7 +647,8 @@ def _yi_panel(uid: int, kind: str | None = None) -> tuple[str, InlineKeyboardMar
         f"📌 O'lchovchi astatka: <b>{money(ast)}</b>\n"
         f"🤝 Ish kimdan: <b>{html.escape(d['ish_beruvchi'])}</b>\n"
         f"🚕 Taksi puli: <b>{money(Decimal(d['taksi_puli']))}</b>\n"
-        f"📅 Topshirilish sanasi: <b>{show_date(d['topshirish_sanasi'])}</b>"
+        f"📅 Topshirilish sanasi: <b>{show_date(d['topshirish_sanasi'])}</b>\n"
+        f"📑 Tasdiqlash bilan olingan: <b>{'Ha' if d['tasdiq'] == 'Ha' else 'Yo‘q'}</b>"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📱 Mijoz telefon raqami", callback_data="yi:f:mijoz_tel")],
@@ -671,6 +673,8 @@ def _yi_panel(uid: int, kind: str | None = None) -> tuple[str, InlineKeyboardMar
         [InlineKeyboardButton(text="🤝 Ish kim tomonidan berilganligi", callback_data="yi:f:ish_beruvchi")],
         [InlineKeyboardButton(text="🚕 Taksi puli", callback_data="yi:f:taksi_puli")],
         [InlineKeyboardButton(text="📅 Topshirilish sanasi", callback_data="yi:f:topshirish_sanasi")],
+        [InlineKeyboardButton(text=("✅" if d["tasdiq"] == "Ha" else "⬜") + " Tasdiqlash bilan olingan",
+                              callback_data="yi:tasdiq")],
         [
             InlineKeyboardButton(text="✅ Saqlash", callback_data="yi:save"),
             InlineKeyboardButton(text="🗑 Tozalash", callback_data="yi:reset"),
@@ -719,7 +723,8 @@ def _format_yangi_ish(r: dict) -> str:
         f"📌 O'lchovchi astatka: <b>{money(r['olchovchi_astatka'])}</b>\n\n"
         f"🤝 Ish kimdan: <b>{html.escape(r['ish_beruvchi'])}</b>\n"
         f"🚕 Taksi puli: <b>{money(r['taksi_puli'])}</b>\n"
-        f"📅 Topshirilish sanasi: <b>{show_date(r.get('topshirish_sanasi'))}</b>"
+        f"📅 Topshirilish sanasi: <b>{show_date(r.get('topshirish_sanasi'))}</b>\n"
+        f"📑 Tasdiqlash bilan olingan: <b>{'Ha' if r.get('tasdiq') == 'Ha' else 'Yo‘q'}</b>"
     )
 
 
@@ -774,6 +779,16 @@ async def yi_info(cb: CallbackQuery):
             f"Astatka: {money(Decimal(d['olchovchi_astatka']))}"
         )
     await cb.answer(msg_txt, show_alert=True)
+
+
+@router.callback_query(F.data == "yi:tasdiq")
+async def yi_tasdiq(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    d = _yi_draft(cb.from_user.id)
+    d["tasdiq"] = "-" if d["tasdiq"] == "Ha" else "Ha"
+    text, kb = _yi_panel(cb.from_user.id)
+    await cb.message.edit_text(text, reply_markup=kb)
+    await cb.answer()
 
 
 @router.callback_query(F.data == "yi:reset")
@@ -1422,7 +1437,7 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
         "Kelishilgan summa", "Mijoz avans", "Mijoz qoldiq",
         "Chizuvchi", "O'lchovchi",
         "O'lchovchi summa", "O'lchovchi avans", "O'lchovchi astatka",
-        "Ish kimdan", "Topshirilish sanasi", "Topshirildi", "Taksi puli",
+        "Ish kimdan", "Topshirilish sanasi", "Topshirildi", "Taksi puli", "Tasdiqlash bilan",
     ])
     for cell in ws[1]:
         cell.font = hdr_font
@@ -1440,6 +1455,7 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
             r["chizuvchi"], r["olchovchi"],
             _excel_num(r["olchovchi_summa"]), _excel_num(r["olchovchi_avans"]), _excel_num(r["olchovchi_astatka"]),
             r["ish_beruvchi"], show_date(r.get("topshirish_sanasi")), r.get("topshirildi") or "", _excel_num(r["taksi_puli"]),
+            "Ha" if r.get("tasdiq") == "Ha" else "Yo'q",
         ])
         ws.cell(row=ws.max_row, column=17).number_format = "#,##0"
         for idx, key in enumerate(money_keys):
@@ -1451,7 +1467,7 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
         _excel_num(totals[0]), _excel_num(totals[1]), _excel_num(totals[2]),
         "", "",
         _excel_num(totals[3]), _excel_num(totals[4]), _excel_num(totals[5]),
-        "", "", "", _excel_num(sum((r["taksi_puli"] for r in ish_rows), Decimal(0))),
+        "", "", "", _excel_num(sum((r["taksi_puli"] for r in ish_rows), Decimal(0))), "",
     ])
     ws.cell(row=ws.max_row, column=17).number_format = "#,##0"
     ws.cell(row=ws.max_row, column=5).font = hdr_font

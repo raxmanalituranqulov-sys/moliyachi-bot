@@ -170,6 +170,13 @@ def init_db():
             cols = {r["name"] for r in c.execute("PRAGMA table_info(yangi_ishlar)").fetchall()}
             if "taksi_puli" not in cols:
                 c.execute("ALTER TABLE yangi_ishlar ADD COLUMN taksi_puli REAL NOT NULL DEFAULT 0")
+        # tasdiq: ish tasdiqlash bilan olinganmi ('Ha' yoki '-')
+        if PG:
+            c.execute("ALTER TABLE yangi_ishlar ADD COLUMN IF NOT EXISTS tasdiq TEXT NOT NULL DEFAULT '-'")
+        else:
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(yangi_ishlar)").fetchall()}
+            if "tasdiq" not in cols:
+                c.execute("ALTER TABLE yangi_ishlar ADD COLUMN tasdiq TEXT NOT NULL DEFAULT '-'")
         # topshirish_sanasi: rejadagi topshirish kuni (YYYY-MM-DD), '-' — belgilanmagan
         if PG:
             c.execute("ALTER TABLE yangi_ishlar ADD COLUMN IF NOT EXISTS topshirish_sanasi TEXT NOT NULL DEFAULT '-'")
@@ -355,8 +362,8 @@ def add_yangi_ish(user_id: int, data: dict, created_at: str, turi: str = "Yangi 
         "INSERT INTO yangi_ishlar ("
         "user_id, turi, mijoz_tel, kelishilgan_summa, avans_summa, mijoz_qoldiq, "
         "mijoz_fio, adres_arentir, chizuvchi, olchovchi, "
-        "olchovchi_summa, olchovchi_avans, olchovchi_astatka, ish_beruvchi, created_at, topshirish_sanasi, taksi_puli"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "olchovchi_summa, olchovchi_avans, olchovchi_astatka, ish_beruvchi, created_at, topshirish_sanasi, taksi_puli, tasdiq"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         (
             user_id,
             turi,
@@ -375,6 +382,7 @@ def add_yangi_ish(user_id: int, data: dict, created_at: str, turi: str = "Yangi 
             created_at,
             data.get("topshirish_sanasi", "-"),
             _db_num(data.get("taksi_puli", "0")),
+            data.get("tasdiq", "-"),
         ),
     )
     return row["id"]
