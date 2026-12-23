@@ -1717,16 +1717,13 @@ async def monthly_report_loop(bot: Bot):
         await asyncio.sleep(1800)  # har 30 daqiqada tekshiradi
 
 
-REMIND_DAYS = 2  # topshirishga shuncha kun qolganda eslatma boshlanadi
-
-
 def build_reminder(user_id: int, today) -> str | None:
-    limit = (today + timedelta(days=REMIND_DAYS)).isoformat()
-    due = [r for r in db.pending_yangi_ish(user_id)
-           if r["topshirish_sanasi"] != "-" and r["topshirish_sanasi"] <= limit]
-    if not due:
+    pending = db.pending_yangi_ish(user_id)  # muddati yaqini birinchi
+    if not pending:
         return None
-    lines = [f"⏰ <b>Topshirish muddati yaqin ishlar: {len(due)} ta</b>", ""]
+    due = [r for r in pending if r["topshirish_sanasi"] != "-"]
+    no_date = len(pending) - len(due)
+    lines = [f"⏰ <b>Topshirilmagan ishlar: {len(pending)} ta</b>", ""]
     for r in due[:15]:
         left = (datetime.fromisoformat(r["topshirish_sanasi"]).date() - today).days
         when = f"⚠️ {-left} kun o'tdi" if left < 0 else "🔴 BUGUN" if left == 0 else f"{left} kun qoldi"
@@ -1737,6 +1734,8 @@ def build_reminder(user_id: int, today) -> str | None:
         )
     if len(due) > 15:
         lines.append(f"\nYana {len(due) - 15} ta ish bor.")
+    if no_date:
+        lines.append(f"\nSanasi belgilanmagan: {no_date} ta.")
     lines.append(f"\nRo'yxat: {BTN_TOPSHIRISH}")
     return "\n".join(lines)
 
