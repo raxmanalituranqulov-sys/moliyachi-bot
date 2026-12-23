@@ -396,6 +396,13 @@ def pending_yangi_ish(user_id: int):
     return [_norm_yangi_ish(r) for r in rows]
 
 
+def set_topshirish_sanasi(user_id: int, job_id: int, day: str) -> bool:
+    return _exec(
+        "UPDATE yangi_ishlar SET topshirish_sanasi = ? WHERE id = ? AND user_id = ?",
+        (day, job_id, user_id),
+    ) > 0
+
+
 def mark_topshirildi(user_id: int, job_id: int, now: str) -> bool:
     return _exec(
         "UPDATE yangi_ishlar SET topshirildi = ? WHERE id = ? AND user_id = ? AND topshirildi IS NULL",

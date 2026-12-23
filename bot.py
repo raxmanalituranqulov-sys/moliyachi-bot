@@ -125,6 +125,10 @@ class AddTx(StatesGroup):
     note = State()
 
 
+class TopSana(StatesGroup):
+    sana = State()
+
+
 class AsosiyState(StatesGroup):
     sana = State()
     ish = State()
@@ -899,6 +903,7 @@ def build_topshirish(user_id: int, page: int = 0) -> tuple[str, InlineKeyboardMa
             text=f"✅ Topshirildi #{r['id']} — {r['mijoz_fio'][:18]}",
             callback_data=f"top:ask:{r['id']}:{page}",
         )])
+        btns.append([InlineKeyboardButton(text=f"📅 Sana qo'yish #{r['id']}", callback_data=f"top:date:{r['id']}")])
     nav = []
     if page > 0:
         nav.append(InlineKeyboardButton(text="◀️ Oldingi", callback_data=f"top:page:{page - 1}"))
@@ -918,9 +923,21 @@ async def show_topshirish(msg: Message, state: FSMContext):
 
 
 @router.callback_query(F.data.startswith("top:"))
-async def topshirish_cb(cb: CallbackQuery):
+async def topshirish_cb(cb: CallbackQuery, state: FSMContext):
     parts = cb.data.split(":")
     action, uid = parts[1], cb.from_user.id
+    await state.clear()
+    if action == "date":
+        await state.set_state(TopSana.sana)
+        await state.update_data(job_id=int(parts[2]))
+        await cb.message.edit_text(
+            f"📅 <b>#{int(parts[2])}</b> ish qachon topshiriladi? "
+            "Masalan: <code>28.12</code> yoki <code>15.01.2027</code>",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="⬅️ Ortga", callback_data="top:page:0")]]),
+        )
+        await cb.answer()
+        return
     if action == "ask":  # adashib bosishdan saqlash uchun tasdiq so'raladi
         job_id, page = int(parts[2]), int(parts[3])
         r = db.get_yangi_ish(uid, job_id)
@@ -943,6 +960,25 @@ async def topshirish_cb(cb: CallbackQuery):
     text, kb = build_topshirish(uid, int(parts[2]))
     await cb.message.edit_text(text, reply_markup=kb)
     await cb.answer()
+
+
+@router.message(TopSana.sana, F.text.in_(MENU_BUTTONS))
+async def top_date_interrupted(msg: Message, state: FSMContext):
+    await state.clear()
+    await msg.answer("Kiritish bekor qilindi. Tugmani qaytadan bosing.", reply_markup=MENU)
+
+
+@router.message(TopSana.sana)
+async def top_enter_date(msg: Message, state: FSMContext):
+    day = parse_due_date(msg.text or "")
+    if day is None:
+        await msg.answer("⚠️ Sanani to'g'ri kiriting. Masalan: <code>28.12</code>")
+        return
+    data = await state.get_data()
+    await state.clear()
+    db.set_topshirish_sanasi(msg.from_user.id, data["job_id"], day)
+    text, kb = build_topshirish(msg.from_user.id)
+    await msg.answer(text, reply_markup=kb)
 
 
 @router.message(AsosiyState.sana)
@@ -1735,7 +1771,9 @@ def build_reminder(user_id: int, today) -> str | None:
     if len(due) > 15:
         lines.append(f"\nYana {len(due) - 15} ta ish bor.")
     if no_date:
-        lines.append(f"\nSanasi belgilanmagan: {no_date} ta.")
+        lines.append(f"\nSanasi belgilanmagan: {no_date} ta:")
+        lines += [f"• <b>#{r['id']}</b> {html.escape(r['mijoz_fio'][:60])}"
+                  for r in pending[len(due):][:10]]
     lines.append(f"\nRo'yxat: {BTN_TOPSHIRISH}")
     return "\n".join(lines)
 
