@@ -59,6 +59,7 @@ CHIQIM_CATS = [
     "Oylik ish haqi avans",
     "Oylik ish haqi qolgan qismi",
     "Xona arendasi",
+    "Kommunal to'lovlar",
 ]
 OLCHOVCHILAR_CATS = [
     "Turankulov Ermaxan",
