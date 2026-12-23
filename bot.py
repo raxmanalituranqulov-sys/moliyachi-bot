@@ -64,6 +64,7 @@ OLCHOVCHILAR_CATS = [
     "Normirzayev Nodirbek",
     "Ergashev Azamatjon",
     "Anvarov Akrom",
+    "Turankulov Seydali",
 ]
 _OLD_OLCH_SET = {"O'lchovchi 1 Nodir aka", "O'lchovchi 2 Azamat aka", "O'lchovchi 3 Akrom aka"}
 # Eski nom bilan saqlangan yozuvlar jamlanmadan tushib qolmasligi uchun
@@ -601,6 +602,7 @@ def _yi_new_draft() -> dict:
         "topshirish_sanasi": "-",
         "taksi_puli": "0",
         "tasdiq": "-",
+        "olindi": "-",
     }
 
 
@@ -621,8 +623,35 @@ def _yi_recalc(d: dict):
     d["olchovchi_astatka"] = str(Decimal(str(d["olchovchi_summa"])) - Decimal(str(d["olchovchi_avans"])))
 
 
+def _topa_panel(d: dict) -> tuple[str, InlineKeyboardMarkup]:
+    """Topasyomka uchun qisqa karta."""
+    olindi = d["olindi"] == "Ha"
+    summa, olch = Decimal(d["kelishilgan_summa"]), Decimal(d["olchovchi_avans"])
+    text = (
+        "🆕 <b>Topasyomka tushumi</b> — kerakli bandni tanlang:\n\n"
+        f"👤 Mijoz FIO: <b>{html.escape(d['mijoz_fio'])}</b>\n"
+        f"📍 Adres: {html.escape(d['adres_arentir'])}\n"
+        f"💰 Summa: <b>{money(summa)}</b> — {'✅ olindi' if olindi else '⬜ olinmadi'}\n"
+        f"📏 O'lchovchi: {html.escape(d['olchovchi'])}\n"
+        f"💸 O'lchovchiga berilgan summa: <b>{money(olch)}</b>"
+    )
+    rows = [
+        [("👤 Mijoz ism familiyasi", "yi:f:mijoz_fio"), ("📍 Adres", "yi:f:adres_arentir")],
+        [("💰 Summa", "yi:f:kelishilgan_summa"), ("✅ Olindi" if olindi else "⬜ Olinmadi", "yi:olindi")],
+        [("📏 O'lchovchi", "yi:pick:olch")],
+        [("💸 O'lchovchiga berilgan summa", "yi:f:olchovchi_avans")],
+        [("✅ Saqlash", "yi:save"), ("🗑 Tozalash", "yi:reset")],
+        [("📋 Saqlangan ishlar", "yi:list"), ("⬅️ Ortga", "back:tushum")],
+    ]
+    return text, InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=t, callback_data=c) for t, c in row] for row in rows
+    ])
+
+
 def _yi_panel(uid: int, kind: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
     k = kind or _yi_kind(uid)
+    if k == "topa":
+        return _topa_panel(_yi_draft(uid, k))
     title = _YI_KINDS[k]
     d = _yi_draft(uid, k)
     _yi_recalc(d)
@@ -708,6 +737,16 @@ def _yi_olch_kb() -> InlineKeyboardMarkup:
 
 def _format_yangi_ish(r: dict) -> str:
     turi = r.get("turi") or "Yangi ishdan tushum"
+    if turi == "Topasyomka tushumi":
+        return (
+            f"🆕 <b>{turi} #{r['id']}</b> ({r['created_at'][:16]})\n\n"
+            f"👤 Mijoz: <b>{html.escape(r['mijoz_fio'])}</b>\n"
+            f"📍 Adres: {html.escape(r['adres_arentir'])}\n"
+            f"💰 Summa: <b>{money(r['kelishilgan_summa'])}</b> — "
+            f"{'✅ olindi' if r.get('olindi') == 'Ha' else '⬜ olinmadi'}\n"
+            f"📏 O'lchovchi: {html.escape(r['olchovchi'])}\n"
+            f"💸 O'lchovchiga berilgan summa: <b>{money(r['olchovchi_avans'])}</b>"
+        )
     return (
         f"🆕 <b>{html.escape(turi)} #{r['id']}</b> ({r['created_at'][:16]})\n\n"
         f"👤 Mijoz: <b>{html.escape(r['mijoz_fio'])}</b>\n"
@@ -791,6 +830,16 @@ async def yi_tasdiq(cb: CallbackQuery, state: FSMContext):
     await cb.answer()
 
 
+@router.callback_query(F.data == "yi:olindi")
+async def yi_olindi(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    d = _yi_draft(cb.from_user.id)
+    d["olindi"] = "-" if d["olindi"] == "Ha" else "Ha"
+    text, kb = _yi_panel(cb.from_user.id)
+    await cb.message.edit_text(text, reply_markup=kb)
+    await cb.answer()
+
+
 @router.callback_query(F.data == "yi:reset")
 async def yi_reset(cb: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -808,6 +857,9 @@ async def yi_save(cb: CallbackQuery, state: FSMContext):
     kind = _yi_kind(uid)
     turi = _YI_KINDS[kind]
     d = _yi_draft(uid, kind)
+    if kind == "topa":  # pul faqat "Olindi" bo'lsa kirimga yoziladi
+        d["avans_summa"] = d["kelishilgan_summa"] if d["olindi"] == "Ha" else "0"
+        d["olchovchi_summa"] = d["olchovchi_avans"]
     _yi_recalc(d)
     has_data = any(
         d[k] not in ("-", "0", "Belgilanmagan")
@@ -1442,6 +1494,8 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
     for cell in ws[1]:
         cell.font = hdr_font
         cell.fill = hdr_fill
+    if title == "Topasyomka":
+        ws.cell(row=1, column=19, value="Olindi").font = hdr_font
     money_cols = (6, 7, 8, 11, 12, 13)
     totals = [Decimal(0)] * 6
     money_keys = (
@@ -1458,6 +1512,8 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
             "Ha" if r.get("tasdiq") == "Ha" else "Yo'q",
         ])
         ws.cell(row=ws.max_row, column=17).number_format = "#,##0"
+        if title == "Topasyomka":
+            ws.cell(row=ws.max_row, column=19, value="Ha" if r.get("olindi") == "Ha" else "Yo'q")
         for idx, key in enumerate(money_keys):
             totals[idx] += r[key]
             ws.cell(row=ws.max_row, column=money_cols[idx]).number_format = "#,##0"
