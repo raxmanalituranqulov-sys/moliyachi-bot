@@ -96,6 +96,7 @@ BTN_HISOBOT = "📅 Oylik hisobot"
 BTN_OXIRGI = "📜 Oxirgi amallar"
 BTN_ARXIV = "🗂 Oylar arxivi"
 BTN_EXCEL = "📥 Excel yuklash"
+BTN_TOPSHIRISH = "📦 Topshiriladigan ishlar"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
@@ -104,6 +105,7 @@ MENU = ReplyKeyboardMarkup(
         [KeyboardButton(text=BTN_OLCHOVCHILAR), KeyboardButton(text=BTN_CHIZUVCHILAR)],
         [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
         [KeyboardButton(text=BTN_ARXIV), KeyboardButton(text=BTN_EXCEL)],
+        [KeyboardButton(text=BTN_TOPSHIRISH)],
     ],
     resize_keyboard=True,
 )
@@ -111,6 +113,7 @@ MENU = ReplyKeyboardMarkup(
 MENU_BUTTONS = {
     BTN_ASOSIY, BTN_HISOB, BTN_OLCHOVCHILAR, BTN_CHIZUVCHILAR,
     BTN_TUSHUM, BTN_CHIQIM, BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL,
+    BTN_TOPSHIRISH,
 }
 
 router = Router()
@@ -839,6 +842,78 @@ async def yi_view(cb: CallbackQuery):
 async def interrupted(msg: Message, state: FSMContext):
     await state.clear()
     await msg.answer("Kiritish bekor qilindi. Tugmani qaytadan bosing.", reply_markup=MENU)
+
+
+# ---------- Topshiriladigan ishlar ----------
+
+TOP_PAGE = 8
+
+
+def build_topshirish(user_id: int, page: int = 0) -> tuple[str, InlineKeyboardMarkup]:
+    rows = db.pending_yangi_ish(user_id)
+    back = [InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:menu")]
+    if not rows:
+        return ("📦 <b>Topshiriladigan ishlar</b>\n\nHozircha topshiriladigan ish yo'q.",
+                InlineKeyboardMarkup(inline_keyboard=[back]))
+    pages = (len(rows) + TOP_PAGE - 1) // TOP_PAGE
+    page = max(0, min(page, pages - 1))
+    lines = [f"📦 <b>Topshiriladigan ishlar: {len(rows)} ta</b>", ""]
+    btns = []
+    for r in rows[page * TOP_PAGE:(page + 1) * TOP_PAGE]:
+        lines.append(
+            f"• <b>#{r['id']}</b> {html.escape(r['mijoz_fio'][:60])} ({html.escape(r['mijoz_tel'][:25])})\n"
+            f"   📍 {html.escape(r['adres_arentir'][:80])}\n"
+            f"   ✏️ {html.escape(r['chizuvchi'][:50])}\n"
+            f"   📌 Qoldiq: <b>{money(r['mijoz_qoldiq'])}</b>"
+        )
+        btns.append([InlineKeyboardButton(
+            text=f"✅ Topshirildi #{r['id']} — {r['mijoz_fio'][:18]}",
+            callback_data=f"top:ask:{r['id']}:{page}",
+        )])
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="◀️ Oldingi", callback_data=f"top:page:{page - 1}"))
+    if page < pages - 1:
+        nav.append(InlineKeyboardButton(text="Keyingi ▶️", callback_data=f"top:page:{page + 1}"))
+    if nav:
+        btns.append(nav)
+    btns.append(back)
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=btns)
+
+
+@router.message(F.text == BTN_TOPSHIRISH)
+async def show_topshirish(msg: Message, state: FSMContext):
+    await state.clear()
+    text, kb = build_topshirish(msg.from_user.id)
+    await msg.answer(text, reply_markup=kb)
+
+
+@router.callback_query(F.data.startswith("top:"))
+async def topshirish_cb(cb: CallbackQuery):
+    parts = cb.data.split(":")
+    action, uid = parts[1], cb.from_user.id
+    if action == "ask":  # adashib bosishdan saqlash uchun tasdiq so'raladi
+        job_id, page = int(parts[2]), int(parts[3])
+        r = db.get_yangi_ish(uid, job_id)
+        if not r:
+            await cb.answer("Topilmadi", show_alert=True)
+            return
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="✅ Ha, topshirildi", callback_data=f"top:ok:{job_id}:{page}")],
+            [InlineKeyboardButton(text="⬅️ Yo'q, ortga", callback_data=f"top:page:{page}")],
+        ])
+        await cb.message.edit_text(_format_yangi_ish(r) + "\n\n<b>Shu ish topshirildimi?</b>", reply_markup=kb)
+        await cb.answer()
+        return
+    if action == "ok":
+        ok = db.mark_topshirildi(uid, int(parts[2]), now_str())
+        text, kb = build_topshirish(uid, int(parts[3]))
+        await cb.message.edit_text(text, reply_markup=kb)
+        await cb.answer("✅ Topshirildi" if ok else "Allaqachon belgilangan")
+        return
+    text, kb = build_topshirish(uid, int(parts[2]))
+    await cb.message.edit_text(text, reply_markup=kb)
+    await cb.answer()
 
 
 @router.message(AsosiyState.sana)

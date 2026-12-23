@@ -149,6 +149,13 @@ def init_db():
             cols = {r["name"] for r in c.execute("PRAGMA table_info(yangi_ishlar)").fetchall()}
             if "turi" not in cols:
                 c.execute("ALTER TABLE yangi_ishlar ADD COLUMN turi TEXT NOT NULL DEFAULT 'Yangi ishdan tushum'")
+        # topshirildi: ish topshirilgan vaqt, bo'sh bo'lsa — hali topshirilmagan
+        if PG:
+            c.execute("ALTER TABLE yangi_ishlar ADD COLUMN IF NOT EXISTS topshirildi TEXT")
+        else:
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(yangi_ishlar)").fetchall()}
+            if "topshirildi" not in cols:
+                c.execute("ALTER TABLE yangi_ishlar ADD COLUMN topshirildi TEXT")
 
 
 # ---------- Foydalanuvchilar ----------
@@ -358,6 +365,22 @@ def recent_yangi_ish(user_id: int, limit: int = 10, turi: str | None = None):
             (user_id, limit),
         )
     return [_norm_yangi_ish(r) for r in rows]
+
+
+def pending_yangi_ish(user_id: int):
+    """Hali topshirilmagan ishlar, eng eskisi birinchi."""
+    rows = _all(
+        "SELECT * FROM yangi_ishlar WHERE user_id = ? AND topshirildi IS NULL ORDER BY id",
+        (user_id,),
+    )
+    return [_norm_yangi_ish(r) for r in rows]
+
+
+def mark_topshirildi(user_id: int, job_id: int, now: str) -> bool:
+    return _exec(
+        "UPDATE yangi_ishlar SET topshirildi = ? WHERE id = ? AND user_id = ? AND topshirildi IS NULL",
+        (now, job_id, user_id),
+    ) > 0
 
 
 def get_yangi_ish(user_id: int, job_id: int):
