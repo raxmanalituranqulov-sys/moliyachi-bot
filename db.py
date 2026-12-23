@@ -434,6 +434,11 @@ def mark_topshirildi(user_id: int, job_id: int, now: str) -> bool:
     ) > 0
 
 
+def delete_all_yangi_ish(user_id: int) -> int:
+    """Shu foydalanuvchining barcha ish kartalari. Kirim-chiqimga tegmaydi."""
+    return _exec("DELETE FROM yangi_ishlar WHERE user_id = ?", (user_id,))
+
+
 def get_yangi_ish(user_id: int, job_id: int):
     row = _one("SELECT * FROM yangi_ishlar WHERE id = ? AND user_id = ?", (job_id, user_id))
     return _norm_yangi_ish(row) if row else None

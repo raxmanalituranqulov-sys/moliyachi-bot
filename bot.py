@@ -1060,6 +1060,49 @@ async def top_enter_date(msg: Message, state: FSMContext):
     await msg.answer(text, reply_markup=kb)
 
 
+# ---------- Ish kartalarini tozalash ----------
+
+@router.message(Command("tozalash_ishlar"))
+async def cmd_clear_jobs(msg: Message, state: FSMContext):
+    await state.clear()
+    count = len(db.all_yangi_ish(msg.from_user.id))
+    if not count:
+        await msg.answer("O'chiriladigan ish yo'q.", reply_markup=MENU)
+        return
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"🗑 Ha, {count} ta ishni o'chir", callback_data="clearjobs:yes")],
+        [InlineKeyboardButton(text="⬅️ Yo'q", callback_data="clearjobs:no")],
+    ])
+    await msg.answer(
+        f"⚠️ <b>{count} ta ish kartasi butunlay o'chiriladi.</b> Qaytarib bo'lmaydi.\n"
+        "Kirim-chiqim va balans o'zgarmaydi. O'chirishdan oldin Excel nusxa yuboriladi.",
+        reply_markup=kb,
+    )
+
+
+@router.callback_query(F.data.startswith("clearjobs:"))
+async def clear_jobs_cb(cb: CallbackQuery):
+    if cb.data != "clearjobs:yes":
+        await cb.message.edit_text("Bekor qilindi, hech narsa o'chirilmadi.")
+        await cb.answer()
+        return
+    uid = cb.from_user.id
+    jobs = db.all_yangi_ish(uid)
+    if not jobs:
+        await cb.answer("O'chiriladigan ish yo'q", show_alert=True)
+        return
+    # nusxa yuborilmasa, pastdagi o'chirishga yetib bormaydi
+    data = build_excel(db.all_transactions(uid), archive_rows=db.monthly_archive(uid),
+                       asosiy_rows=db.all_asosiy(uid), yangi_ish_rows=jobs)
+    await cb.message.answer_document(
+        BufferedInputFile(data, filename=f"zaxira_{datetime.now(TZ).strftime('%Y-%m-%d_%H-%M')}.xlsx"),
+        caption="📥 O'chirishdan oldingi nusxa",
+    )
+    count = db.delete_all_yangi_ish(uid)
+    await cb.message.edit_text(f"🗑 {count} ta ish o'chirildi. Balans o'zgarmadi.")
+    await cb.answer()
+
+
 @router.message(AsosiyState.sana)
 async def asosiy_enter_sana(msg: Message, state: FSMContext):
     val = (msg.text or "").strip()[:100]
