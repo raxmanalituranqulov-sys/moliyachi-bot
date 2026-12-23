@@ -1516,6 +1516,23 @@ def build_excel(rows, archive_rows=None, asosiy_rows=None, yangi_ish_rows=None) 
         if eski:
             _write_ishlar_sheet(wb, "Eski ishlar", eski, hdr_font, hdr_fill)
 
+    pending = [r for r in (yangi_ish_rows or []) if not r.get("topshirildi")]
+    if pending:
+        pending.sort(key=lambda r: (r.get("topshirish_sanasi", "-") == "-", r.get("topshirish_sanasi", "-"), r["id"]))
+        ws = wb.create_sheet("Topshirilmagan", 0)
+        ws.append(["ID", "Topshirilish sanasi", "Mijoz FIO", "Telefon", "Adres / Arentir",
+                   "Chizuvchi", "O'lchovchi", "Mijoz qoldiq", "Turi"])
+        for cell in ws[1]:
+            cell.font = hdr_font
+            cell.fill = hdr_fill
+        for r in pending:
+            ws.append([r["id"], show_date(r.get("topshirish_sanasi")), r["mijoz_fio"], r["mijoz_tel"],
+                       r["adres_arentir"], r["chizuvchi"], r["olchovchi"],
+                       _excel_num(r["mijoz_qoldiq"]), r.get("turi") or "Yangi ishdan tushum"])
+            ws.cell(row=ws.max_row, column=8).number_format = "#,##0"
+        _auto_width(ws)
+        wb.active = 0
+
     # "=" bilan boshlangan izoh formula emas, oddiy matn bo'lib qolsin
     for ws in wb:
         for line in ws.iter_rows():
@@ -1790,7 +1807,8 @@ async def send_reminders(bot: Bot, now: datetime):
         if not text:
             continue
         try:
-            await bot.send_message(u["user_id"], text)
+            await bot.send_message(u["user_id"], text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="📥 Excel'da ko'rish", callback_data="xlsx:all")]]))
             db.set_last_reminder(u["user_id"], today.isoformat())
         except Exception as e:  # keyingi tekshiruvda qayta urinadi
             logging.warning("Eslatma yuborilmadi %s: %s", u["user_id"], e)
