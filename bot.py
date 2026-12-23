@@ -557,6 +557,7 @@ _YI_FIELDS = {
     "olchovchi_summa": ("📏 O'lchovchi umumiy summa", "📏 <b>O'lchovchi umumiy summasini</b> kiriting (bo'lmasa <code>0</code>):", "money", 0),
     "olchovchi_avans": ("💸 O'lchovchi avans", "💸 <b>O'lchovchiga berilgan avans summasini</b> kiriting (bo'lmasa <code>0</code>):", "money", 0),
     "ish_beruvchi": ("🤝 Ish kim tomonidan berilganligi", "🤝 <b>Ish kim tomonidan berilganligini</b> kiriting:", "text", 120),
+    "taksi_puli": ("🚕 Taksi puli", "🚕 <b>Taksi pulini</b> kiriting (bo'lmasa <code>0</code>):", "money", 0),
     "topshirish_sanasi": ("📅 Topshirilish sanasi", "📅 <b>Topshirilish sanasini</b> kiriting (masalan: <code>28.12</code> yoki <code>15.01.2027</code>):", "date", 0),
 }
 
@@ -598,6 +599,7 @@ def _yi_new_draft() -> dict:
         "olchovchi_astatka": "0",
         "ish_beruvchi": "-",
         "topshirish_sanasi": "-",
+        "taksi_puli": "0",
     }
 
 
@@ -643,6 +645,7 @@ def _yi_panel(uid: int, kind: str | None = None) -> tuple[str, InlineKeyboardMar
         f"💸 O'lchovchi avans: <b>{money(oa)}</b>\n"
         f"📌 O'lchovchi astatka: <b>{money(ast)}</b>\n"
         f"🤝 Ish kimdan: <b>{html.escape(d['ish_beruvchi'])}</b>\n"
+        f"🚕 Taksi puli: <b>{money(Decimal(d['taksi_puli']))}</b>\n"
         f"📅 Topshirilish sanasi: <b>{show_date(d['topshirish_sanasi'])}</b>"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -666,6 +669,7 @@ def _yi_panel(uid: int, kind: str | None = None) -> tuple[str, InlineKeyboardMar
         ],
         [InlineKeyboardButton(text=f"📌 O'lchovchi astatka: {money(ast)}", callback_data="yi:info:astatka")],
         [InlineKeyboardButton(text="🤝 Ish kim tomonidan berilganligi", callback_data="yi:f:ish_beruvchi")],
+        [InlineKeyboardButton(text="🚕 Taksi puli", callback_data="yi:f:taksi_puli")],
         [InlineKeyboardButton(text="📅 Topshirilish sanasi", callback_data="yi:f:topshirish_sanasi")],
         [
             InlineKeyboardButton(text="✅ Saqlash", callback_data="yi:save"),
@@ -714,6 +718,7 @@ def _format_yangi_ish(r: dict) -> str:
         f"💸 O'lchovchi avans: <b>{money(r['olchovchi_avans'])}</b>\n"
         f"📌 O'lchovchi astatka: <b>{money(r['olchovchi_astatka'])}</b>\n\n"
         f"🤝 Ish kimdan: <b>{html.escape(r['ish_beruvchi'])}</b>\n"
+        f"🚕 Taksi puli: <b>{money(r['taksi_puli'])}</b>\n"
         f"📅 Topshirilish sanasi: <b>{show_date(r.get('topshirish_sanasi'))}</b>"
     )
 
@@ -815,6 +820,10 @@ async def yi_save(cb: CallbackQuery, state: FSMContext):
     if olch_avans > 0:
         olch_cat = d["olchovchi"] if d["olchovchi"] != "-" else "O'lchovchi"
         db.add_transaction(uid, "chiqim", olch_avans, olch_cat, f"{d['mijoz_fio']} ({d['adres_arentir']})"[:200], now)
+
+    taksi = Decimal(d["taksi_puli"])
+    if taksi > 0:
+        db.add_transaction(uid, "chiqim", taksi, "Taksi", f"{d['mijoz_fio']} ({d['adres_arentir']})"[:200], now)
 
     _YI_DRAFTS[(uid, kind)] = _yi_new_draft()
     saved = db.get_yangi_ish(uid, job_id)
@@ -1413,7 +1422,7 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
         "Kelishilgan summa", "Mijoz avans", "Mijoz qoldiq",
         "Chizuvchi", "O'lchovchi",
         "O'lchovchi summa", "O'lchovchi avans", "O'lchovchi astatka",
-        "Ish kimdan", "Topshirilish sanasi", "Topshirildi",
+        "Ish kimdan", "Topshirilish sanasi", "Topshirildi", "Taksi puli",
     ])
     for cell in ws[1]:
         cell.font = hdr_font
@@ -1430,8 +1439,9 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
             _excel_num(r["kelishilgan_summa"]), _excel_num(r["avans_summa"]), _excel_num(r["mijoz_qoldiq"]),
             r["chizuvchi"], r["olchovchi"],
             _excel_num(r["olchovchi_summa"]), _excel_num(r["olchovchi_avans"]), _excel_num(r["olchovchi_astatka"]),
-            r["ish_beruvchi"], show_date(r.get("topshirish_sanasi")), r.get("topshirildi") or "",
+            r["ish_beruvchi"], show_date(r.get("topshirish_sanasi")), r.get("topshirildi") or "", _excel_num(r["taksi_puli"]),
         ])
+        ws.cell(row=ws.max_row, column=17).number_format = "#,##0"
         for idx, key in enumerate(money_keys):
             totals[idx] += r[key]
             ws.cell(row=ws.max_row, column=money_cols[idx]).number_format = "#,##0"
@@ -1441,8 +1451,9 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
         _excel_num(totals[0]), _excel_num(totals[1]), _excel_num(totals[2]),
         "", "",
         _excel_num(totals[3]), _excel_num(totals[4]), _excel_num(totals[5]),
-        "", "", "",
+        "", "", "", _excel_num(sum((r["taksi_puli"] for r in ish_rows), Decimal(0))),
     ])
+    ws.cell(row=ws.max_row, column=17).number_format = "#,##0"
     ws.cell(row=ws.max_row, column=5).font = hdr_font
     for col_idx in money_cols:
         c = ws.cell(row=ws.max_row, column=col_idx)

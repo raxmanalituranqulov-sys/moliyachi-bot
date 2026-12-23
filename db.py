@@ -163,6 +163,13 @@ def init_db():
             cols = {r["name"] for r in c.execute("PRAGMA table_info(yangi_ishlar)").fetchall()}
             if "topshirildi" not in cols:
                 c.execute("ALTER TABLE yangi_ishlar ADD COLUMN topshirildi TEXT")
+        # taksi_puli: shu ishga ketgan taksi xarajati
+        if PG:
+            c.execute("ALTER TABLE yangi_ishlar ADD COLUMN IF NOT EXISTS taksi_puli NUMERIC NOT NULL DEFAULT 0")
+        else:
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(yangi_ishlar)").fetchall()}
+            if "taksi_puli" not in cols:
+                c.execute("ALTER TABLE yangi_ishlar ADD COLUMN taksi_puli REAL NOT NULL DEFAULT 0")
         # topshirish_sanasi: rejadagi topshirish kuni (YYYY-MM-DD), '-' — belgilanmagan
         if PG:
             c.execute("ALTER TABLE yangi_ishlar ADD COLUMN IF NOT EXISTS topshirish_sanasi TEXT NOT NULL DEFAULT '-'")
@@ -327,7 +334,7 @@ def all_asosiy(user_id: int):
 
 _YANGI_ISH_MONEY = (
     "kelishilgan_summa", "avans_summa", "mijoz_qoldiq",
-    "olchovchi_summa", "olchovchi_avans", "olchovchi_astatka",
+    "olchovchi_summa", "olchovchi_avans", "olchovchi_astatka", "taksi_puli",
 )
 
 
@@ -348,8 +355,8 @@ def add_yangi_ish(user_id: int, data: dict, created_at: str, turi: str = "Yangi 
         "INSERT INTO yangi_ishlar ("
         "user_id, turi, mijoz_tel, kelishilgan_summa, avans_summa, mijoz_qoldiq, "
         "mijoz_fio, adres_arentir, chizuvchi, olchovchi, "
-        "olchovchi_summa, olchovchi_avans, olchovchi_astatka, ish_beruvchi, created_at, topshirish_sanasi"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "olchovchi_summa, olchovchi_avans, olchovchi_astatka, ish_beruvchi, created_at, topshirish_sanasi, taksi_puli"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         (
             user_id,
             turi,
@@ -367,6 +374,7 @@ def add_yangi_ish(user_id: int, data: dict, created_at: str, turi: str = "Yangi 
             data["ish_beruvchi"],
             created_at,
             data.get("topshirish_sanasi", "-"),
+            _db_num(data.get("taksi_puli", "0")),
         ),
     )
     return row["id"]
