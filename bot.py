@@ -60,10 +60,9 @@ CHIQIM_CATS = [
     "Oylik ish haqi qolgan qismi",
     "Xona arendasi",
     "Kommunal to'lovlar",
-    "Tuman kadastrchilari",
 ]
 # Chiqim turi ichidagi bo'limlar; tanlangani izoh boshiga yoziladi
-SUB_CATS = {"Kadastr harajatlari": ["Yangiyo'l shahar hokimiyati", "Yangiyo'l tuman hokimiyati", "Boshqa"],
+SUB_CATS = {"Kadastr harajatlari": ["Yangiyo'l shahar hokimiyati", "Yangiyo'l tuman hokimiyati", "Tuman kadastrchilari", "Boshqa"],
             "Tuman kadastrchilari": ["Elyor", "Komil", "Alisher aka", "Alibek aka"]}
 OLCHOVCHILAR_CATS = [
     "Turankulov Ermaxan",
@@ -74,7 +73,7 @@ OLCHOVCHILAR_CATS = [
 ]
 _OLD_OLCH_SET = {"O'lchovchi 1 Nodir aka", "O'lchovchi 2 Azamat aka", "O'lchovchi 3 Akrom aka"}
 # Eski nom bilan saqlangan yozuvlar jamlanmadan tushib qolmasligi uchun
-_RENAMED_CATS = {"Asosiy chizuvchi 1 Avazov Samandar": "Chizuvchi 1 Avazov Samandar"}
+_RENAMED_CATS = {"Tuman kadastrchilari": "Kadastr harajatlari", "Asosiy chizuvchi 1 Avazov Samandar": "Chizuvchi 1 Avazov Samandar"}
 CHIZUVCHILAR_CATS = [
     "Chizuvchi 1 Avazov Samandar",
     "Chizuvchi 2 Ergashev Azamatjon",
@@ -439,6 +438,18 @@ async def pick_sub(cb: CallbackQuery, state: FSMContext):
     data = await state.get_data()
     category = data["category"]
     sub = SUB_CATS[category][int(cb.data.split(":")[1])]
+    if sub in SUB_CATS:  # ichida yana ro'yxat bor
+        await state.update_data(category=sub)
+        rows = [[InlineKeyboardButton(text=c, callback_data=f"sub:{i}")] for i, c in enumerate(SUB_CATS[sub])]
+        rows.append([InlineKeyboardButton(text="⬅️ Ortga", callback_data="back:cats")])
+        await cb.message.edit_text(f"<b>{html.escape(sub)}</b> — ismni tanlang:",
+                                   reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        await cb.answer()
+        return
+    if category == "Tuman kadastrchilari":  # kadastr harajatlari hisobiga yoziladi
+        sub = f"{category}: {sub}"
+        category = "Kadastr harajatlari"
+        await state.update_data(category=category)
     await state.update_data(sub=sub)
     await state.set_state(AddTx.amount)
     await cb.message.edit_text(
