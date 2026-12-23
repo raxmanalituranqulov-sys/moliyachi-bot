@@ -46,7 +46,7 @@ try:
 except Exception:  # tzdata o'rnatilmagan bo'lsa — Toshkent vaqti (UTC+5)
     TZ = timezone(timedelta(hours=5))
 
-KIRIM_CATS = ["Yangi ish tushumi", "Eski ish tushumi", "Topasyomka tushumi"]
+KIRIM_CATS = ["Yangi ish tushumi", "Yangi ishdan tushum", "Eski ish tushumi", "Topasyomka tushumi"]
 CHIQIM_CATS = [
     "Taksi",
     "Abet",
@@ -1027,9 +1027,13 @@ def match_category(tx_type: str, text: str):
     """Izohning birinchi so'zi kategoriyaga mos kelsa — o'sha kategoriya."""
     if not text:
         return "Boshqa", None
-    first = _norm_cat(text.split()[0])
+    words = [_norm_cat(w) for w in text.split()]
+    first = words[0]
     if len(first) < 3:
         return "Boshqa", text
+    if tx_type == "kirim" and len(words) > 1 and first == "yangi" and words[1].startswith("ishdan"):
+        rest = re.sub(r"^\S+\s+\S+", "", text).strip()
+        return "Yangi ishdan tushum", rest or None
     for cat in cats_for(tx_type):
         c_norm = _norm_cat(cat)
         if c_norm.startswith(first) or first.startswith(c_norm.split("-")[0]):
