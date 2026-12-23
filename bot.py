@@ -1451,6 +1451,36 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
     _auto_width(ws)
 
 
+def _write_pending_sheet(wb, pending, hdr_font: Font, hdr_fill: PatternFill):
+    pending.sort(key=lambda r: (r.get("topshirish_sanasi", "-") == "-", r.get("topshirish_sanasi", "-"), r["id"]))
+    ws = wb.create_sheet("Topshirilmagan", 0)
+    ws.append(["ID", "Topshirilish sanasi", "Mijoz FIO", "Telefon", "Adres / Arentir",
+               "Chizuvchi", "O'lchovchi", "Mijoz qoldiq", "Turi"])
+    for cell in ws[1]:
+        cell.font = hdr_font
+        cell.fill = hdr_fill
+    for r in pending:
+        ws.append([r["id"], show_date(r.get("topshirish_sanasi")), r["mijoz_fio"], r["mijoz_tel"],
+                   r["adres_arentir"], r["chizuvchi"], r["olchovchi"],
+                   _excel_num(r["mijoz_qoldiq"]), r.get("turi") or "Yangi ishdan tushum"])
+        ws.cell(row=ws.max_row, column=8).number_format = "#,##0"
+    _auto_width(ws)
+
+
+def build_pending_excel(rows) -> bytes:
+    """Faqat topshirilmagan ishlar varag'i — eslatma bilan yuboriladi."""
+    wb = Workbook()
+    wb.remove(wb.active)
+    _write_pending_sheet(wb, _excel_clean(rows), Font(bold=True), PatternFill("solid", fgColor="E8EEF5"))
+    for line in wb.active.iter_rows():
+        for cell in line:
+            if cell.data_type == "f":
+                cell.data_type = "s"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
 def build_excel(rows, archive_rows=None, asosiy_rows=None, yangi_ish_rows=None) -> bytes:
     rows = _excel_clean(rows)
     asosiy_rows = _excel_clean(asosiy_rows)
@@ -1518,19 +1548,7 @@ def build_excel(rows, archive_rows=None, asosiy_rows=None, yangi_ish_rows=None) 
 
     pending = [r for r in (yangi_ish_rows or []) if not r.get("topshirildi")]
     if pending:
-        pending.sort(key=lambda r: (r.get("topshirish_sanasi", "-") == "-", r.get("topshirish_sanasi", "-"), r["id"]))
-        ws = wb.create_sheet("Topshirilmagan", 0)
-        ws.append(["ID", "Topshirilish sanasi", "Mijoz FIO", "Telefon", "Adres / Arentir",
-                   "Chizuvchi", "O'lchovchi", "Mijoz qoldiq", "Turi"])
-        for cell in ws[1]:
-            cell.font = hdr_font
-            cell.fill = hdr_fill
-        for r in pending:
-            ws.append([r["id"], show_date(r.get("topshirish_sanasi")), r["mijoz_fio"], r["mijoz_tel"],
-                       r["adres_arentir"], r["chizuvchi"], r["olchovchi"],
-                       _excel_num(r["mijoz_qoldiq"]), r.get("turi") or "Yangi ishdan tushum"])
-            ws.cell(row=ws.max_row, column=8).number_format = "#,##0"
-        _auto_width(ws)
+        _write_pending_sheet(wb, pending, hdr_font, hdr_fill)
         wb.active = 0
 
     # "=" bilan boshlangan izoh formula emas, oddiy matn bo'lib qolsin
@@ -1807,11 +1825,20 @@ async def send_reminders(bot: Bot, now: datetime):
         if not text:
             continue
         try:
-            await bot.send_message(u["user_id"], text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="📥 Excel'da ko'rish", callback_data="xlsx:all")]]))
+            await bot.send_message(u["user_id"], text)
             db.set_last_reminder(u["user_id"], today.isoformat())
         except Exception as e:  # keyingi tekshiruvda qayta urinadi
             logging.warning("Eslatma yuborilmadi %s: %s", u["user_id"], e)
+        else:
+            try:
+                data = build_pending_excel(db.pending_yangi_ish(u["user_id"]))
+                await bot.send_document(
+                    u["user_id"],
+                    BufferedInputFile(data, filename=f"topshirilmagan_{today.isoformat()}.xlsx"),
+                    caption="📥 Topshirilmagan ishlar",
+                )
+            except Exception as e:
+                logging.warning("Eslatma Excel'i yuborilmadi %s: %s", u["user_id"], e)
         await asyncio.sleep(0.05)
 
 
