@@ -149,6 +149,13 @@ def init_db():
             cols = {r["name"] for r in c.execute("PRAGMA table_info(yangi_ishlar)").fetchall()}
             if "turi" not in cols:
                 c.execute("ALTER TABLE yangi_ishlar ADD COLUMN turi TEXT NOT NULL DEFAULT 'Yangi ishdan tushum'")
+        # last_reminder: muddat eslatmasi oxirgi yuborilgan kun (YYYY-MM-DD)
+        if PG:
+            c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_reminder TEXT")
+        else:
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(users)").fetchall()}
+            if "last_reminder" not in cols:
+                c.execute("ALTER TABLE users ADD COLUMN last_reminder TEXT")
         # topshirildi: ish topshirilgan vaqt, bo'sh bo'lsa — hali topshirilmagan
         if PG:
             c.execute("ALTER TABLE yangi_ishlar ADD COLUMN IF NOT EXISTS topshirildi TEXT")
@@ -167,6 +174,10 @@ def init_db():
 
 # ---------- Foydalanuvchilar ----------
 
+def set_last_reminder(user_id: int, day: str):
+    _exec("UPDATE users SET last_reminder = ? WHERE user_id = ?", (day, user_id))
+
+
 def add_user(user_id: int, name: str, now: str):
     _exec(
         "INSERT INTO users (user_id, name, joined_at) VALUES (?, ?, ?) "
@@ -180,7 +191,7 @@ def get_user(user_id: int):
 
 
 def all_users():
-    return _all("SELECT user_id, last_report FROM users")
+    return _all("SELECT user_id, last_report, last_reminder FROM users")
 
 
 def set_last_report(user_id: int, month: str):

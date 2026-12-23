@@ -1717,6 +1717,58 @@ async def monthly_report_loop(bot: Bot):
         await asyncio.sleep(1800)  # har 30 daqiqada tekshiradi
 
 
+REMIND_DAYS = 2  # topshirishga shuncha kun qolganda eslatma boshlanadi
+
+
+def build_reminder(user_id: int, today) -> str | None:
+    limit = (today + timedelta(days=REMIND_DAYS)).isoformat()
+    due = [r for r in db.pending_yangi_ish(user_id)
+           if r["topshirish_sanasi"] != "-" and r["topshirish_sanasi"] <= limit]
+    if not due:
+        return None
+    lines = [f"⏰ <b>Topshirish muddati yaqin ishlar: {len(due)} ta</b>", ""]
+    for r in due[:15]:
+        left = (datetime.fromisoformat(r["topshirish_sanasi"]).date() - today).days
+        when = f"⚠️ {-left} kun o'tdi" if left < 0 else "🔴 BUGUN" if left == 0 else f"{left} kun qoldi"
+        lines.append(
+            f"• <b>#{r['id']}</b> {html.escape(r['mijoz_fio'][:60])} ({html.escape(r['mijoz_tel'][:25])})\n"
+            f"   📅 {show_date(r['topshirish_sanasi'])} — {when}\n"
+            f"   ✏️ {html.escape(r['chizuvchi'][:50])}"
+        )
+    if len(due) > 15:
+        lines.append(f"\nYana {len(due) - 15} ta ish bor.")
+    lines.append(f"\nRo'yxat: {BTN_TOPSHIRISH}")
+    return "\n".join(lines)
+
+
+async def send_reminders(bot: Bot, now: datetime):
+    """Har bir foydalanuvchiga kuniga bir marta, soat 9:00 dan keyin."""
+    if now.hour < 9:
+        return
+    today = now.date()
+    for u in db.all_users():
+        if u["last_reminder"] == today.isoformat():
+            continue
+        text = build_reminder(u["user_id"], today)
+        if not text:
+            continue
+        try:
+            await bot.send_message(u["user_id"], text)
+            db.set_last_reminder(u["user_id"], today.isoformat())
+        except Exception as e:  # keyingi tekshiruvda qayta urinadi
+            logging.warning("Eslatma yuborilmadi %s: %s", u["user_id"], e)
+        await asyncio.sleep(0.05)
+
+
+async def reminder_loop(bot: Bot):
+    while True:
+        try:
+            await send_reminders(bot, datetime.now(TZ))
+        except Exception:
+            logging.exception("Eslatma tekshiruvida xato")
+        await asyncio.sleep(900)  # har 15 daqiqada
+
+
 async def keep_awake(url: str):
     """Render tekin tarifi 15 daqiqa so'rov bo'lmasa uxlaydi — har 10 daqiqada o'zimizni chaqiramiz."""
     async with aiohttp.ClientSession() as s:
@@ -1754,6 +1806,7 @@ async def run_webhook(bot: Bot, dp: Dispatcher, base_url: str):
     logging.info("Webhook o'rnatildi: %s/webhook", base_url)
 
     asyncio.create_task(monthly_report_loop(bot))
+    asyncio.create_task(reminder_loop(bot))
     asyncio.create_task(keep_awake(base_url + "/"))
     await asyncio.Event().wait()  # abadiy ishlaydi
 
@@ -1793,6 +1846,7 @@ async def main():
         await run_webhook(bot, dp, base_url.rstrip("/"))
     else:
         asyncio.create_task(monthly_report_loop(bot))
+        asyncio.create_task(reminder_loop(bot))
         await dp.start_polling(bot)
 
 
