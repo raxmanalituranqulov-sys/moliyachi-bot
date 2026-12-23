@@ -437,8 +437,8 @@ async def pick_category(cb: CallbackQuery, state: FSMContext):
     else:
         cats = cats_for(data["tx_type"])
     category = cats[int(idx)]
-    if prefix == "cat" and data.get("tx_type") == "kirim" and category in ("Yangi ishdan tushum", "Eski ish tushumi"):
-        kind = "yangi" if category == "Yangi ishdan tushum" else "eski"
+    if prefix == "cat" and data.get("tx_type") == "kirim" and category in _YI_KINDS.values():
+        kind = next(k for k, v in _YI_KINDS.items() if v == category)
         _YI_ACTIVE_KIND[cb.from_user.id] = kind
         await state.clear()
         text, kb = _yi_panel(cb.from_user.id, kind)
@@ -544,7 +544,7 @@ async def asosiy_save_today(cb: CallbackQuery, state: FSMContext):
     await cb.answer()
 
 
-_YI_KINDS = {"yangi": "Yangi ishdan tushum", "eski": "Eski ish tushumi"}
+_YI_KINDS = {"yangi": "Yangi ishdan tushum", "eski": "Eski ish tushumi", "topa": "Topasyomka tushumi"}
 _YI_ACTIVE_KIND: dict[int, str] = {}
 _YI_DRAFTS: dict[tuple[int, str], dict] = {}
 
@@ -1566,12 +1566,15 @@ def build_excel(rows, archive_rows=None, asosiy_rows=None, yangi_ish_rows=None) 
         _auto_width(ws_as)
 
     if yangi_ish_rows:
-        yangi = [r for r in yangi_ish_rows if (r.get("turi") or "Yangi ishdan tushum") != "Eski ish tushumi"]
+        yangi = [r for r in yangi_ish_rows if (r.get("turi") or "Yangi ishdan tushum") not in ("Eski ish tushumi", "Topasyomka tushumi")]
+        topa = [r for r in yangi_ish_rows if r.get("turi") == "Topasyomka tushumi"]
         eski = [r for r in yangi_ish_rows if r.get("turi") == "Eski ish tushumi"]
         if yangi:
             _write_ishlar_sheet(wb, "Yangi ishlar", yangi, hdr_font, hdr_fill)
         if eski:
             _write_ishlar_sheet(wb, "Eski ishlar", eski, hdr_font, hdr_fill)
+        if topa:
+            _write_ishlar_sheet(wb, "Topasyomka", topa, hdr_font, hdr_fill)
 
     pending = [r for r in (yangi_ish_rows or []) if not r.get("topshirildi")]
     if pending:
