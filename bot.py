@@ -623,6 +623,9 @@ def _yi_recalc(d: dict):
     d["olchovchi_astatka"] = str(Decimal(str(d["olchovchi_summa"])) - Decimal(str(d["olchovchi_avans"])))
 
 
+TOPA_OLCHOVCHI = "Turankulov Seydali"  # topasyomkani faqat shu o'lchovchi qiladi
+
+
 def _topa_panel(d: dict) -> tuple[str, InlineKeyboardMarkup]:
     """Topasyomka uchun qisqa karta."""
     olindi = d["olindi"] == "Ha"
@@ -632,13 +635,12 @@ def _topa_panel(d: dict) -> tuple[str, InlineKeyboardMarkup]:
         f"👤 Mijoz FIO: <b>{html.escape(d['mijoz_fio'])}</b>\n"
         f"📍 Adres: {html.escape(d['adres_arentir'])}\n"
         f"💰 Summa: <b>{money(summa)}</b> — {'✅ olindi' if olindi else '⬜ olinmadi'}\n"
-        f"📏 O'lchovchi: {html.escape(d['olchovchi'])}\n"
+        f"📏 O'lchovchi: {TOPA_OLCHOVCHI}\n"
         f"💸 O'lchovchiga berilgan summa: <b>{money(olch)}</b>"
     )
     rows = [
         [("👤 Mijoz ism familiyasi", "yi:f:mijoz_fio"), ("📍 Adres", "yi:f:adres_arentir")],
         [("💰 Summa", "yi:f:kelishilgan_summa"), ("✅ Olindi" if olindi else "⬜ Olinmadi", "yi:olindi")],
-        [("📏 O'lchovchi", "yi:pick:olch")],
         [("💸 O'lchovchiga berilgan summa", "yi:f:olchovchi_avans")],
         [("✅ Saqlash", "yi:save"), ("🗑 Tozalash", "yi:reset")],
         [("📋 Saqlangan ishlar", "yi:list"), ("⬅️ Ortga", "back:tushum")],
@@ -860,10 +862,11 @@ async def yi_save(cb: CallbackQuery, state: FSMContext):
     if kind == "topa":  # pul faqat "Olindi" bo'lsa kirimga yoziladi
         d["avans_summa"] = d["kelishilgan_summa"] if d["olindi"] == "Ha" else "0"
         d["olchovchi_summa"] = d["olchovchi_avans"]
+        d["olchovchi"] = TOPA_OLCHOVCHI
     _yi_recalc(d)
     has_data = any(
         d[k] not in ("-", "0", "Belgilanmagan")
-        for k in d
+        for k in d if not (kind == "topa" and k == "olchovchi")
     )
     if not has_data:
         await cb.answer("Avval kamida bitta ma'lumot kiriting!", show_alert=True)
