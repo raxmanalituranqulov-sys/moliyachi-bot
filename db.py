@@ -156,6 +156,13 @@ def init_db():
             cols = {r["name"] for r in c.execute("PRAGMA table_info(yangi_ishlar)").fetchall()}
             if "topshirildi" not in cols:
                 c.execute("ALTER TABLE yangi_ishlar ADD COLUMN topshirildi TEXT")
+        # topshirish_sanasi: rejadagi topshirish kuni (YYYY-MM-DD), '-' — belgilanmagan
+        if PG:
+            c.execute("ALTER TABLE yangi_ishlar ADD COLUMN IF NOT EXISTS topshirish_sanasi TEXT NOT NULL DEFAULT '-'")
+        else:
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(yangi_ishlar)").fetchall()}
+            if "topshirish_sanasi" not in cols:
+                c.execute("ALTER TABLE yangi_ishlar ADD COLUMN topshirish_sanasi TEXT NOT NULL DEFAULT '-'")
 
 
 # ---------- Foydalanuvchilar ----------
@@ -330,8 +337,8 @@ def add_yangi_ish(user_id: int, data: dict, created_at: str, turi: str = "Yangi 
         "INSERT INTO yangi_ishlar ("
         "user_id, turi, mijoz_tel, kelishilgan_summa, avans_summa, mijoz_qoldiq, "
         "mijoz_fio, adres_arentir, chizuvchi, olchovchi, "
-        "olchovchi_summa, olchovchi_avans, olchovchi_astatka, ish_beruvchi, created_at"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "olchovchi_summa, olchovchi_avans, olchovchi_astatka, ish_beruvchi, created_at, topshirish_sanasi"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         (
             user_id,
             turi,
@@ -348,6 +355,7 @@ def add_yangi_ish(user_id: int, data: dict, created_at: str, turi: str = "Yangi 
             _db_num(data["olchovchi_astatka"]),
             data["ish_beruvchi"],
             created_at,
+            data.get("topshirish_sanasi", "-"),
         ),
     )
     return row["id"]
@@ -368,9 +376,10 @@ def recent_yangi_ish(user_id: int, limit: int = 10, turi: str | None = None):
 
 
 def pending_yangi_ish(user_id: int):
-    """Hali topshirilmagan ishlar, eng eskisi birinchi."""
+    """Hali topshirilmagan ishlar: muddati yaqini birinchi, sanasizlari oxirida."""
     rows = _all(
-        "SELECT * FROM yangi_ishlar WHERE user_id = ? AND topshirildi IS NULL ORDER BY id",
+        "SELECT * FROM yangi_ishlar WHERE user_id = ? AND topshirildi IS NULL "
+        "ORDER BY CASE WHEN topshirish_sanasi = '-' THEN 1 ELSE 0 END, topshirish_sanasi, id",
         (user_id,),
     )
     return [_norm_yangi_ish(r) for r in rows]

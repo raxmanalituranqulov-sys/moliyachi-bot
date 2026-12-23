@@ -553,7 +553,30 @@ _YI_FIELDS = {
     "olchovchi_summa": ("📏 O'lchovchi umumiy summa", "📏 <b>O'lchovchi umumiy summasini</b> kiriting (bo'lmasa <code>0</code>):", "money", 0),
     "olchovchi_avans": ("💸 O'lchovchi avans", "💸 <b>O'lchovchiga berilgan avans summasini</b> kiriting (bo'lmasa <code>0</code>):", "money", 0),
     "ish_beruvchi": ("🤝 Ish kim tomonidan berilganligi", "🤝 <b>Ish kim tomonidan berilganligini</b> kiriting:", "text", 120),
+    "topshirish_sanasi": ("📅 Topshirilish sanasi", "📅 <b>Topshirilish sanasini</b> kiriting (masalan: <code>28.12</code> yoki <code>15.01.2027</code>):", "date", 0),
 }
+
+
+def parse_due_date(text: str):
+    """'28.12' yoki '15.01.2027' -> 'YYYY-MM-DD'. Yil yozilmasa — eng yaqin kelgusi sana."""
+    m = re.fullmatch(r"\s*(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}))?\s*", text or "")
+    if not m:
+        return None
+    today = datetime.now(TZ).date()
+    day, month = int(m.group(1)), int(m.group(2))
+    try:
+        d = today.replace(year=int(m.group(3) or today.year), month=month, day=day)
+        if not m.group(3) and d < today:
+            d = d.replace(year=d.year + 1)
+    except ValueError:
+        return None
+    return d.isoformat()
+
+
+def show_date(iso: str) -> str:
+    if not iso or iso == "-":
+        return "-"
+    return ".".join(reversed(iso.split("-")))
 
 
 def _yi_new_draft() -> dict:
@@ -570,6 +593,7 @@ def _yi_new_draft() -> dict:
         "olchovchi_avans": "0",
         "olchovchi_astatka": "0",
         "ish_beruvchi": "-",
+        "topshirish_sanasi": "-",
     }
 
 
@@ -614,7 +638,8 @@ def _yi_panel(uid: int, kind: str | None = None) -> tuple[str, InlineKeyboardMar
         f"📏 O'lchovchi summa: <b>{money(os_)}</b>\n"
         f"💸 O'lchovchi avans: <b>{money(oa)}</b>\n"
         f"📌 O'lchovchi astatka: <b>{money(ast)}</b>\n"
-        f"🤝 Ish kimdan: <b>{html.escape(d['ish_beruvchi'])}</b>"
+        f"🤝 Ish kimdan: <b>{html.escape(d['ish_beruvchi'])}</b>\n"
+        f"📅 Topshirilish sanasi: <b>{show_date(d['topshirish_sanasi'])}</b>"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📱 Mijoz telefon raqami", callback_data="yi:f:mijoz_tel")],
@@ -637,6 +662,7 @@ def _yi_panel(uid: int, kind: str | None = None) -> tuple[str, InlineKeyboardMar
         ],
         [InlineKeyboardButton(text=f"📌 O'lchovchi astatka: {money(ast)}", callback_data="yi:info:astatka")],
         [InlineKeyboardButton(text="🤝 Ish kim tomonidan berilganligi", callback_data="yi:f:ish_beruvchi")],
+        [InlineKeyboardButton(text="📅 Topshirilish sanasi", callback_data="yi:f:topshirish_sanasi")],
         [
             InlineKeyboardButton(text="✅ Saqlash", callback_data="yi:save"),
             InlineKeyboardButton(text="🗑 Tozalash", callback_data="yi:reset"),
@@ -683,7 +709,8 @@ def _format_yangi_ish(r: dict) -> str:
         f"📏 O'lchovchi summa: <b>{money(r['olchovchi_summa'])}</b>\n"
         f"💸 O'lchovchi avans: <b>{money(r['olchovchi_avans'])}</b>\n"
         f"📌 O'lchovchi astatka: <b>{money(r['olchovchi_astatka'])}</b>\n\n"
-        f"🤝 Ish kimdan: <b>{html.escape(r['ish_beruvchi'])}</b>"
+        f"🤝 Ish kimdan: <b>{html.escape(r['ish_beruvchi'])}</b>\n"
+        f"📅 Topshirilish sanasi: <b>{show_date(r.get('topshirish_sanasi'))}</b>"
     )
 
 
@@ -863,6 +890,8 @@ def build_topshirish(user_id: int, page: int = 0) -> tuple[str, InlineKeyboardMa
         lines.append(
             f"• <b>#{r['id']}</b> {html.escape(r['mijoz_fio'][:60])} ({html.escape(r['mijoz_tel'][:25])})\n"
             f"   📍 {html.escape(r['adres_arentir'][:80])}\n"
+            f"   📅 {show_date(r['topshirish_sanasi'])}"
+            f"{' ⚠️ muddati o‘tgan' if '-' != r['topshirish_sanasi'] < now_str()[:10] else ''}\n"
             f"   ✏️ {html.escape(r['chizuvchi'][:50])}\n"
             f"   📌 Qoldiq: <b>{money(r['mijoz_qoldiq'])}</b>"
         )
@@ -969,6 +998,12 @@ async def yi_input(msg: Message, state: FSMContext):
                              reply_markup=_yi_kb("yi:menu", "yi:zero"))
             return
         val = str(amt)
+    elif kind == "date":
+        val = parse_due_date(msg.text or "")
+        if val is None:
+            await msg.answer("⚠️ Sanani to'g'ri kiriting (masalan: <code>28.12</code> yoki <code>15.01.2027</code>).",
+                             reply_markup=_yi_kb("yi:menu"))
+            return
     else:
         val = (msg.text or "").strip()[:max_len]
         if not val:
@@ -1342,7 +1377,7 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
         "Kelishilgan summa", "Mijoz avans", "Mijoz qoldiq",
         "Chizuvchi", "O'lchovchi",
         "O'lchovchi summa", "O'lchovchi avans", "O'lchovchi astatka",
-        "Ish kimdan",
+        "Ish kimdan", "Topshirilish sanasi", "Topshirildi",
     ])
     for cell in ws[1]:
         cell.font = hdr_font
@@ -1359,7 +1394,7 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
             _excel_num(r["kelishilgan_summa"]), _excel_num(r["avans_summa"]), _excel_num(r["mijoz_qoldiq"]),
             r["chizuvchi"], r["olchovchi"],
             _excel_num(r["olchovchi_summa"]), _excel_num(r["olchovchi_avans"]), _excel_num(r["olchovchi_astatka"]),
-            r["ish_beruvchi"],
+            r["ish_beruvchi"], show_date(r.get("topshirish_sanasi")), r.get("topshirildi") or "",
         ])
         for idx, key in enumerate(money_keys):
             totals[idx] += r[key]
@@ -1370,7 +1405,7 @@ def _write_ishlar_sheet(wb, title: str, ish_rows, hdr_font: Font, hdr_fill: Patt
         _excel_num(totals[0]), _excel_num(totals[1]), _excel_num(totals[2]),
         "", "",
         _excel_num(totals[3]), _excel_num(totals[4]), _excel_num(totals[5]),
-        "",
+        "", "", "",
     ])
     ws.cell(row=ws.max_row, column=5).font = hdr_font
     for col_idx in money_cols:
