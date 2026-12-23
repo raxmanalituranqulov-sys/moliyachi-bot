@@ -98,6 +98,7 @@ BTN_OXIRGI = "📜 Oxirgi amallar"
 BTN_ARXIV = "🗂 Oylar arxivi"
 BTN_EXCEL = "📥 Excel yuklash"
 BTN_TOPSHIRISH = "📦 Topshiriladigan ishlar"
+BTN_TOZALASH = "🗑 Ishlarni tozalash"
 
 MENU = ReplyKeyboardMarkup(
     keyboard=[
@@ -106,7 +107,7 @@ MENU = ReplyKeyboardMarkup(
         [KeyboardButton(text=BTN_OLCHOVCHILAR), KeyboardButton(text=BTN_CHIZUVCHILAR)],
         [KeyboardButton(text=BTN_BALANS), KeyboardButton(text=BTN_HISOBOT)],
         [KeyboardButton(text=BTN_ARXIV), KeyboardButton(text=BTN_EXCEL)],
-        [KeyboardButton(text=BTN_TOPSHIRISH)],
+        [KeyboardButton(text=BTN_TOPSHIRISH), KeyboardButton(text=BTN_TOZALASH)],
     ],
     resize_keyboard=True,
 )
@@ -114,7 +115,7 @@ MENU = ReplyKeyboardMarkup(
 MENU_BUTTONS = {
     BTN_ASOSIY, BTN_HISOB, BTN_OLCHOVCHILAR, BTN_CHIZUVCHILAR,
     BTN_TUSHUM, BTN_CHIQIM, BTN_BALANS, BTN_HISOBOT, BTN_ARXIV, BTN_EXCEL,
-    BTN_TOPSHIRISH,
+    BTN_TOPSHIRISH, BTN_TOZALASH,
 }
 
 router = Router()
@@ -1062,6 +1063,7 @@ async def top_enter_date(msg: Message, state: FSMContext):
 
 # ---------- Ish kartalarini tozalash ----------
 
+@router.message(F.text == BTN_TOZALASH)
 @router.message(Command("tozalash_ishlar"))
 async def cmd_clear_jobs(msg: Message, state: FSMContext):
     await state.clear()
